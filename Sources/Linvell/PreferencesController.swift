@@ -1,3 +1,4 @@
+import UniformTypeIdentifiers
 import AppKit
 import LinvellCore
 
@@ -84,6 +85,14 @@ final class PreferencesController: NSWindowController {
             hidden.state = ExplorerVisibility.showsHidden ? .on : .off
             hidden.font = .systemFont(ofSize:14)
             rows.append(hidden)
+            rows.append(Theme.stack([Theme.actionButton("Choose Background…",target:self,action:#selector(backgroundImage)),
+                Theme.actionButton("Clear Background",target:self,action:#selector(clearBackground))]))
+            for (title,key) in [("Background blur","backgroundBlur"),("Background opacity","backgroundOpacity")] {
+                let slider = NSSlider(value:UserDefaults.standard.object(forKey:key) as? Double ?? 12,minValue:0,maxValue:50,target:self,action:#selector(backgroundSlider(_:)))
+                slider.identifier = NSUserInterfaceItemIdentifier(key); slider.isContinuous = false
+                slider.widthAnchor.constraint(equalToConstant:180).isActive = true
+                rows.append(settingRow(title,slider))
+            }
             rows.append(section("INTERFACE LANGUAGE"))
             let language = Theme.choiceButton()
             language.addItems(withTitles:[L.text("Follow macOS"),"English","简体中文"])
@@ -121,8 +130,23 @@ final class PreferencesController: NSWindowController {
             let size = Theme.choiceButton(); size.addItems(withTitles:(11...30).map(String.init))
             size.selectItem(withTitle:String(Int(Theme.fontSize))); size.identifier = NSUserInterfaceItemIdentifier("editorFontSize"); size.target = self; size.action = #selector(popupChanged(_:))
             rows.append(settingRow("Font size",size))
+            for (title,key) in [("Terminal font","terminal"),("Preview font","preview")] {
+                let family = Theme.choiceButton(),point = Theme.choiceButton()
+                let choices = key == "terminal" ? options.map(\.value) : ["System","Georgia","Helvetica Neue","Menlo","Palatino","PingFang SC","Songti SC"]
+                family.addItems(withTitles:choices); point.addItems(withTitles:(11...30).map(String.init))
+                for (control,suffix) in [(family,"Family"),(point,"Size")] {
+                    let name = key+"Font"+suffix
+                    control.identifier = NSUserInterfaceItemIdentifier(name)
+                    control.selectItem(withTitle:PreferencesSync.value(name)); control.target = self; control.action = #selector(popupChanged(_:))
+                }
+                rows.append(settingRow(title,Theme.stack([family,point])))
+            }
+            rows.append(check("Use project Python in new terminals",key:"terminalProjectPython"))
             rows.append(section("LAYOUT & INDENTATION"))
             rows.append(check("Show line numbers",key:"lineNumbers")); rows.append(check("Relative line numbers",key:"relativeLineNumbers")); rows.append(check("Wrap long lines",key:"wordWrap")); rows.append(check("Show Minimap",key:"showMinimap"))
+            for (title,key) in [("Sticky headings","stickyHeaders"),("Color bracket pairs","bracketColors"),("Show color swatches","colorSwatches"),("Show inline hints","inlineHints")] {
+                rows.append(check(title,key:key))
+            }
             rows.append(check("Show indentation guides",key:"indentGuides"))
             rows.append(check("Indent with spaces",key:"useSpaces"))
             let tabs = Theme.choiceButton(); tabs.addItems(withTitles:["2","4","8"]); tabs.selectItem(withTitle:PreferencesSync.value("tabWidth")); tabs.identifier = NSUserInterfaceItemIdentifier("tabWidth"); tabs.target = self; tabs.action = #selector(popupChanged(_:))
@@ -187,7 +211,19 @@ final class PreferencesController: NSWindowController {
     private func settingRow(_ title: String,_ control: NSView) -> NSStackView { Theme.stack([Theme.label(title,size:14),NSView(),control]) }
     private func check(_ title: String,key: String) -> NSButton {
         let b = NSButton(checkboxWithTitle:L.text(title),target:self,action:#selector(checkChanged(_:))); b.identifier = NSUserInterfaceItemIdentifier(key)
+        if key == "terminalProjectPython" { b.state = UserDefaults.standard.bool(forKey:key) ? .on : .off; return b }
         b.state = PreferencesSync.value(key) == "true" ? .on : .off; b.font = .systemFont(ofSize:14); return b
+    }
+    @objc private func backgroundImage() {
+        let open = NSOpenPanel(); open.allowedContentTypes = [.image]
+        if open.runModal() == .OK,let file = open.url {
+            UserDefaults.standard.set(file.path,forKey:"editorWallpaper"); PreferencesSync.shared.changed()
+        }
+    }
+    @objc private func clearBackground() { UserDefaults.standard.removeObject(forKey:"editorWallpaper"); PreferencesSync.shared.changed() }
+    @objc private func backgroundSlider(_ sender: NSSlider) {
+        guard let key = sender.identifier?.rawValue else { return }
+        UserDefaults.standard.set(sender.doubleValue,forKey:key); PreferencesSync.shared.changed()
     }
     @objc private func managePlugins() { workspaceOwner?.showPluginManager() }
     @objc private func openPluginSettings(_ sender: NSButton) {

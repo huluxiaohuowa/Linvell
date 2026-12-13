@@ -158,6 +158,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         if !flag { workspaceForOpening().window?.makeKeyAndOrderFront(nil) }; return true
     }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard PagedWindow.openWindows.allSatisfy({ $0.mayClose() }) else { return .terminateCancel }
         for workspace in workspaces where workspace.window?.isVisible == true || workspace.agentsRunning {
             if !workspace.documents.allSatisfy(workspace.mayClose) || !workspace.mayCloseTerminal() || !workspace.mayCloseAgents() { return .terminateCancel }
         }
@@ -192,6 +193,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     }
     @objc func route(_ item: NSMenuItem) {
         guard let action = item.representedObject as? String else { return }
+        if HTTPResult.owns(NSApp.keyWindow) {
+            if action == "closeCurrent" || action == "closeWorkspaceWindow" { NSApp.keyWindow?.performClose(nil) }
+            return
+        }
+        if let paged = NSApp.keyWindow?.windowController as? PagedWindow {
+            if action == "save" { paged.saveFile(); return }
+            if action == "closeCurrent" || action == "closeWorkspaceWindow" { paged.window?.performClose(nil); return }
+            if action != "openFile" && action != "openHex" { NSSound.beep(); return }
+        }
         if NSApp.keyWindow?.windowController is PluginOwnedWindow,action == NSStringFromSelector(#selector(WorkspaceController.closeCurrent)) {
             NSApp.keyWindow?.performClose(nil); return
         }
@@ -259,6 +269,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         let recentMenu = NSMenu(title:recentItem.title)
         recentMenu.identifier = NSUserInterfaceItemIdentifier("Linvell.OpenRecentProjects")
         recentMenu.delegate = self; recentItem.submenu = recentMenu; file.addItem(recentItem)
+        item(file,"Open as Hex…",#selector(WorkspaceController.openHex),route:true)
         item(file,"Open Folder…",#selector(WorkspaceController.openFolder),route:true)
         item(file,"Open Local Folder…",#selector(WorkspaceController.openLocalFolder),route:true)
         item(file,"Open Remote Folder…",#selector(WorkspaceController.openRemoteFolder),route:true)
@@ -355,6 +366,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         view.items.last?.isHidden = true; view.items.last?.allowsKeyEquivalentWhenHidden = true
         item(view,"Welcome Window",#selector(WorkspaceController.openWelcomeWindow),"1",[.command,.shift],route:true)
         item(view,"Split Editor",#selector(WorkspaceController.toggleSplit),"\\",route:true)
+        item(view,"Toggle Focus Mode",#selector(WorkspaceController.toggleFocusMode),"f",[.command,.control,.shift],route:true)
+        item(view,"Toggle Bookmark",#selector(WorkspaceController.toggleBookmark),route:true)
+        item(view,"Next Bookmark",#selector(WorkspaceController.nextBookmark),route:true)
+        item(view,"Bookmarks",#selector(WorkspaceController.showBookmarks),route:true)
+        item(view,"Send HTTP Request…",#selector(WorkspaceController.sendHTTPRequest),route:true)
+        item(view,"New Terminal",#selector(WorkspaceController.newShell),route:true)
+        item(view,"Split Terminal",#selector(WorkspaceController.splitShell),route:true)
         item(view,"Toggle Terminal",#selector(WorkspaceController.toggleTerminal),"`",[.control],route:true)
         item(view,"Toggle Word Wrap",#selector(WorkspaceController.toggleWordWrap),"z",[.option],route:true)
         item(view,"Toggle Minimap",#selector(WorkspaceController.toggleMinimap),route:true)

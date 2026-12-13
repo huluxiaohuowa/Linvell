@@ -1,9 +1,20 @@
 import AppKit
+import LinvellCore
 
 /// Draws only the lines that fit in the minimap, sampling long documents.
 final class EditorMinimap: NSView {
     weak var pane: EditorPane?
     private var codeMap: NSImage?
+    private struct Row: Hashable {
+        let text: String
+        let colors: [SourceTokenKind?]
+    }
+    private var rows: [Row:NSImage] = [:]
+    private var palette: [UInt32] = []
+    private var changedLines: [Int] = []
+    private var searchLines: [Int] = []
+    private var searchRevision = -1,findChange = -1
+    private var gitRequest = UUID()
     private var codeMapScale: CGFloat = 0
     override var isFlipped: Bool { true }
 
@@ -18,6 +29,9 @@ final class EditorMinimap: NSView {
         if codeMap?.size != bounds.size || codeMapScale != scale {
             codeMap = nil
         }
+        if palette != Theme.palette || codeMapScale != scale {
+            rows.removeAll(); palette = Theme.palette; codeMap = nil
+        }
         if codeMap == nil {
             let image = NSImage(size:bounds.size)
             image.lockFocusFlipped(true)
@@ -29,6 +43,16 @@ final class EditorMinimap: NSView {
         codeMap?.draw(in:bounds,from:.zero,operation:.sourceOver,fraction:1,respectFlipped:true,hints:nil)
         let lineCount = pane.document.lines.starts.count
         let mapHeight = CGFloat(min(lineCount,max(1,Int((bounds.height-2)/2))))*2
+        func mark(_ row: Int,_ x: CGFloat,_ color: NSColor) {
+            color.setFill()
+            NSRect(x:x,y:CGFloat(row)*mapHeight/CGFloat(lineCount),width:3,height:3).fill()
+        }
+        updateSearch(pane.document)
+        for row in searchLines { mark(row,bounds.width-8,.systemYellow) }
+        for row in changedLines { mark(row,1,.systemGreen) }
+        for issue in pane.document.codeDiagnostics.prefix(500) {
+            mark(issue.range.start.line,bounds.width-4,issue.severity == 1 ? .systemRed : .systemOrange)
+        }
         let top = pane.scrollAnchor.line-1
         let bottom = CGFloat(pane.lastVisibleSourceLine+1)
         let height = min(mapHeight,max(5,(bottom-top)*mapHeight/CGFloat(lineCount)))
@@ -59,18 +83,63 @@ final class EditorMinimap: NSView {
                 let mid = (tokenIndex+high)/2
                 if NSMaxRange(tokens[mid].range) <= start { tokenIndex = mid+1 } else { high = mid }
             }
-            var column: CGFloat = 0
+            var colors = [SourceTokenKind?]()
             for offset in start..<end {
-                let unit = text.character(at:offset)
-                if column >= bounds.width-8 || unit == 10 || unit == 13 { break }
-                if unit == 9 { column += 4; continue }
-                defer { column += 1 }
-                if unit == 32 { continue }
-                while tokenIndex < tokens.count, NSMaxRange(tokens[tokenIndex].range) <= offset { tokenIndex += 1 }
-                let color = tokenIndex < tokens.count && tokens[tokenIndex].range.location <= offset
-                    ? Theme.syntaxColor(tokens[tokenIndex].kind) : Theme.secondary
-                color.withAlphaComponent(0.7).setFill()
-                NSRect(x:4+column,y:y,width:1,height:1).fill()
+                while tokenIndex < tokens.count,NSMaxRange(tokens[tokenIndex].range) <= offset { tokenIndex += 1 }
+                colors.append(tokenIndex < tokens.count && tokens[tokenIndex].range.location <= offset ? tokens[tokenIndex].kind : nil)
+            }
+            let row = Row(text:text.substring(with:NSRange(location:start,length:end-start)),colors:colors)
+            let image: NSImage
+            if let cached = rows[row] { image = cached }
+            else {
+                let value = NSMutableAttributedString(string:row.text,attributes:[.font:NSFont.monospacedSystemFont(ofSize:1.6,weight:.medium),.foregroundColor:Theme.secondary])
+                for (i,color) in colors.enumerated() {
+                    if let color { value.addAttribute(.foregroundColor,value:Theme.syntaxColor(color),range:NSRange(location:i,length:1)) }
+                }
+                image = NSImage(size:NSSize(width:68,height:2))
+                image.lockFocusFlipped(true); value.draw(at:NSPoint(x:4,y:0)); image.unlockFocus()
+                if rows.count >= max(1024,slots*3) { rows.removeAll(keepingCapacity:true) }
+                rows[row] = image
+            }
+            image.draw(in:NSRect(x:0,y:y,width:68,height:2),from:.zero,operation:.sourceOver,fraction:0.85,respectFlipped:true,hints:nil)
+        }
+    }
+
+    private func updateSearch(_ doc: OpenDocument) {
+        let pasteboard = NSPasteboard(name:.find)
+        guard findChange != pasteboard.changeCount || searchRevision != doc.buffer.revision else { return }
+        findChange = pasteboard.changeCount; searchRevision = doc.buffer.revision; searchLines = []
+        guard let query = pasteboard.string(forType:.string),!query.isEmpty,query.utf8.count < 1024 else { return }
+        let rev = searchRevision,change = findChange,text = doc.buffer.text
+        DispatchQueue.global(qos:.utility).async { [weak self] in
+            let source = text as NSString
+            var offset = 0,locations = [Int]()
+            while offset < source.length,locations.count < 1000 {
+                let match = source.range(of:query,options:.literal,range:NSRange(location:offset,length:source.length-offset))
+                if match.location == NSNotFound { break }
+                locations.append(match.location); offset = NSMaxRange(match)
+            }
+            DispatchQueue.main.async {
+                guard let self,self.searchRevision == rev,self.findChange == change,self.pane?.document.buffer.revision == rev else { return }
+                self.searchLines = locations.map { doc.lines.line(at:$0) }; self.needsDisplay = true
+            }
+        }
+    }
+    func refreshGit() {
+        guard let doc = pane?.document,doc.remote == nil,let url = doc.buffer.url,!isHidden else { return }
+        let request = UUID(); gitRequest = request
+        DispatchQueue.global(qos:.utility).async { [weak self] in
+            let repo = GitRepository(root:url.deletingLastPathComponent())
+            let args = ["diff","--no-ext-diff","--no-textconv","--no-color","-U0","HEAD","--",":(literal)"+url.lastPathComponent]
+            guard let diff = try? repo.run(args,timeout:4) else { return }
+            let marks = diff.split(separator:"\n").lazy.filter { $0.hasPrefix("@@ ") }.prefix(1000).compactMap { line -> Int? in
+                guard let plus = line.firstIndex(of:"+") else { return nil }
+                return Int(line[line.index(after:plus)...].prefix(while:{ $0.isNumber })).map { max(0,$0-1) }
+            }
+            let values = Array(marks)
+            DispatchQueue.main.async {
+                guard let self,self.gitRequest == request else { return }
+                self.changedLines = values; self.needsDisplay = true
             }
         }
     }

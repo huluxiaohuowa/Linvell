@@ -5,6 +5,8 @@ final class EditorSyntaxState {
     static let changed = Notification.Name("Linvell.SourceAnalysisChanged")
     private static let queue = DispatchQueue(label:"top.fuluwa.linvell.source-syntax",qos:.userInitiated)
     var analysis = SourceAnalysis(),version = -1
+    var scopes: [StickyScope] = []
+    var simpleEdit: (NSRange,Int)?
     private(set) var ticket: LanguageQueryTicket?
     private var pendingRevision: Int?
     func request(_ document: OpenDocument) {
@@ -13,13 +15,19 @@ final class EditorSyntaxState {
         ticket?.cancel()
         let ticket = LanguageQueryTicket(); self.ticket = ticket
         let text = document.buffer.text,revision = document.buffer.revision,path = document.remote?.path ?? document.fileURL?.path ?? ""
+        let edit = version+1 == revision && version >= 0 ? simpleEdit : nil
+        simpleEdit = nil
+        let previous = analysis,starts = document.lines.starts
         pendingRevision = revision
         ticket.schedule { [weak self,weak document] in
             guard !ticket.cancelled else { return }
-            let analysis = SourceSyntax.analyze(text,path:path,cancelled:{ ticket.cancelled })
+            let analysis = edit.flatMap { previous.replacingLine(in:text,path:path,range:$0.0,delta:$0.1) }
+                ?? SourceSyntax.analyze(text,path:path,cancelled:{ ticket.cancelled })
+            guard !ticket.cancelled else { return }
+            let scopes = StickyScope.collect(text,analysis:analysis,path:path,starts:starts)
             DispatchQueue.main.async {
                 guard let self,let document,!ticket.cancelled,document.buffer.revision == revision else { return }
-                self.analysis = analysis; self.version = revision
+                self.analysis = analysis; self.version = revision; self.scopes = scopes
                 self.pendingRevision = nil; self.ticket = nil
                 NotificationCenter.default.post(name:Self.changed,object:document)
             }
@@ -31,7 +39,7 @@ final class EditorSyntaxState {
         ticket = nil
         pendingRevision = nil
         version = -1
-        analysis = SourceAnalysis()
+        analysis = SourceAnalysis(); scopes = []; simpleEdit = nil
     }
     deinit { ticket?.cancel() }
 }
@@ -71,7 +79,7 @@ extension EditorPane {
     var folding: FoldingLayoutManager { textView.layoutManager as! FoldingLayoutManager }
     @objc func sourceAnalysisChanged(_ notification: Notification) {
         guard notification.object as? OpenDocument === document else { return }
-        paintSyntax(reset:true); highlightBrackets(); gutter.needsDisplay = true; minimap.invalidateCodeMap()
+        refreshSticky(); paintSyntax(reset:true); highlightBrackets(); gutter.needsDisplay = true; minimap.invalidateCodeMap()
     }
     func paintSyntax(reset: Bool = false) {
         guard !textView.hasMarkedText(),let container = textView.textContainer,let manager = textView.layoutManager else { return }
@@ -87,8 +95,9 @@ extension EditorPane {
         if let paintedSyntaxRange,NSIntersectionRange(paintedSyntaxRange,visible) == visible { return }
         // Keep a margin around the viewport so small scroll steps reuse the existing colors.
         let margin = min(visible.length,4096)
-        let start = max(0,visible.location-margin)
-        let end = min(whole.length,NSMaxRange(visible)+margin)
+        let goingDown = visible.location >= (paintedSyntaxRange?.location ?? 0)
+        let start = max(0,visible.location-(goingDown ? margin : margin*2))
+        let end = min(whole.length,NSMaxRange(visible)+(goingDown ? margin*2 : margin))
         let paint = NSRange(location:start,length:end-start)
         let previous = paintedSyntaxRange.map { NSIntersectionRange($0,whole) }
         paintedSyntaxRange = paint
@@ -124,6 +133,14 @@ extension EditorPane {
                     manager.addTemporaryAttribute(.foregroundColor,value:Theme.syntaxColor(token.kind),forCharacterRange:range)
                 }
                 index += 1
+            }
+            if PreferencesSync.value("bracketColors") == "true" {
+                let colors = [Theme.accent,Theme.keyword,Theme.number]
+                for i in added.location..<NSMaxRange(added) {
+                    if let depth = document.syntax.analysis.bracketDepth[i] {
+                        manager.addTemporaryAttribute(.foregroundColor,value:colors[depth%3],forCharacterRange:NSRange(location:i,length:1))
+                    }
+                }
             }
         }
     }

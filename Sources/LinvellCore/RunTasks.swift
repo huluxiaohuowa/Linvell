@@ -6,6 +6,19 @@ public struct RunTask: Codable {
     public init(label: String,command: String) { self.label = label; self.command = command }
 }
 public enum RunTasks {
+    public static func python(at root: URL) -> URL? {
+        let fm = FileManager.default
+        for name in [".venv","venv",".conda","env",""] {
+            let prefix = root.appendingPathComponent(name)
+            guard ["pyvenv.cfg","conda-meta"].contains(where:{ fm.fileExists(atPath:prefix.appendingPathComponent($0).path) }) else { continue }
+            for file in ["bin/python","bin/python3"] {
+                let url = prefix.appendingPathComponent(file)
+                if fm.isExecutableFile(atPath:url.path) { return url }
+            }
+        }
+        return nil
+    }
+
     public static func scriptCommand(path: String) -> String? {
         guard path.hasPrefix("/") || path.hasPrefix("~/"),
               path.rangeOfCharacter(from:.controlCharacters) == nil else { return nil }
@@ -51,7 +64,18 @@ public enum RunTasks {
         // Only the selected user shell should read login startup files.
         "/bin/sh -c "+SSHRemote.quote("cd -- "+directoryExpression(directory)+" && exec \"${SHELL:-/bin/sh}\" -lc "+SSHRemote.quote(command))
     }
-    public static func remoteShell(directory: String) -> String {
-        "/bin/sh -c "+SSHRemote.quote("cd -- "+directoryExpression(directory)+" && exec \"${SHELL:-/bin/sh}\" -l")
+    public static func remoteShell(directory: String,projectPython: Bool = false) -> String {
+        let select = projectPython ? #"""
+        for d in .venv venv .conda env .; do
+          if [ -f "$d/pyvenv.cfg" ] || [ -d "$d/conda-meta" ]; then
+            if [ -x "$d/bin/python" ] || [ -x "$d/bin/python3" ]; then
+              export PATH="$PWD/$d/bin:$PATH"
+              if [ -d "$d/conda-meta" ]; then export CONDA_PREFIX="$PWD/$d"; else export VIRTUAL_ENV="$PWD/$d"; fi
+              break
+            fi
+          fi
+        done
+        """#+"\n" : ""
+        return "/bin/sh -c "+SSHRemote.quote("cd -- "+directoryExpression(directory)+" || exit 1; "+select+"exec \"${SHELL:-/bin/sh}\" -l")
     }
 }

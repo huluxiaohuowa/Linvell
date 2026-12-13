@@ -38,6 +38,7 @@ for wordmark in Resources/Brand/Wordmark*.png; do
 done
 if [[ -f Resources/AppIcon.icns ]]; then cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"; fi
 if [[ -f Resources/ThirdPartyNotices.txt ]]; then cp Resources/ThirdPartyNotices.txt "$APP/Contents/Resources/ThirdPartyNotices.txt"; fi
+ditto Resources/Markdown "$APP/Contents/Resources/Markdown"
 if [[ -d Resources/FileIcons ]]; then ditto Resources/FileIcons "$APP/Contents/Resources/FileIcons"; fi
 for localization in Resources/*.lproj; do
   [[ -d "$localization" ]] && ditto "$localization" "$APP/Contents/Resources/$(basename "$localization")"

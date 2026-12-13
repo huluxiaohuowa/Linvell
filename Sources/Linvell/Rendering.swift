@@ -8,7 +8,7 @@ class ResponsiveScrollView: NSScrollView {
     override init(frame: NSRect) {
         super.init(frame:frame)
         wantsLayer = true; contentView = ResponsiveClipView()
-        contentView.wantsLayer = true; scrollerStyle = .overlay
+        contentView.wantsLayer = true; scrollerStyle = .overlay; autohidesScrollers = true
     }
     required init?(coder: NSCoder) { fatalError() }
 }

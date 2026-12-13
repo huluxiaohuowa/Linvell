@@ -11,6 +11,8 @@ enum Theme {
         case dracula = "Dracula", alucard = "Alucard"
         case seaGlass = "Linvell Sea Glass", ember = "Linvell Ember"
 
+        case paper = "Linvell Paper", midnight = "Linvell Midnight"
+        case sage = "Linvell Sage", oled = "Linvell OLED"
         case oneLight = "Atom One Light"
         case oneDark = "Atom One Dark"
         case githubLight = "GitHub Light"
@@ -22,7 +24,7 @@ enum Theme {
         case solarizedDark = "Solarized Dark"
 
         func matching(dark: Bool) -> Profile {
-            let pairs: [(Profile,Profile)] = [(.light,.dark),(.oneLight,.oneDark),(.githubLight,.githubDark),
+            let pairs: [(Profile,Profile)] = [(.paper,.midnight),(.sage,.oled),(.light,.dark),(.oneLight,.oneDark),(.githubLight,.githubDark),
                 (.xcodeLight,.xcodeDark),(.solarized,.solarizedDark),(.catppuccinLatte,.catppuccinMocha),
                 (.gruvboxLight,.gruvboxDark),(.tokyoNightDay,.tokyoNight),(.rosePineDawn,.rosePine),(.alucard,.dracula)]
             if let pair = pairs.first(where:{ $0.0 == self || $0.1 == self }) { return dark ? pair.1 : pair.0 }
@@ -32,12 +34,16 @@ enum Theme {
 
         var isDark: Bool {
             switch self {
-            case .light, .solarized, .catppuccinLatte, .tokyoNightDay, .rosePineDawn, .alucard, .seaGlass, .oneLight, .githubLight, .xcodeLight, .gruvboxLight: return false
+            case .paper,.sage,.light, .solarized, .catppuccinLatte, .tokyoNightDay, .rosePineDawn, .alucard, .seaGlass, .oneLight, .githubLight, .xcodeLight, .gruvboxLight: return false
             default: return true
             }
         }
         var colors: [UInt32] {
             switch self {
+            case .paper: return [0xFCF6E9,0xF3EAD6,0x3B332A,0x726658,0x216B61,0x864359,0x975014,0xEADDBF]
+            case .midnight: return [0x0D1930,0x142440,0xE0ECFF,0x92A9CA,0x56D6CE,0xC49AF5,0xFFC677,0x294567]
+            case .sage: return [0xEDF4E8,0xDFEBD8,0x203D33,0x506B59,0x136954,0x704788,0x964C12,0xCEDFC3]
+            case .oled: return [0x000000,0x101012,0xE9EBEF,0x999FA8,0x59DECA,0xC8AAFF,0xFFBD82,0x1B363A]
             case .dark: return [0x131A20,0x1B242C,0xD9E3E8,0x899BA6,0x6BD3AB,0xB8A3F2,0xF0BA78,0x2D4A50]
             case .nord: return [0x2E3440,0x3B4252,0xECEFF4,0xA5B0C2,0x88C0D0,0xB48EAD,0xEBCB8B,0x4C566A]
             case .light: return [0xFCFDFD,0xEEF2F1,0x24352D,0x60776B,0x247A57,0x7956A3,0xAA602E,0xD3E9DE]
@@ -131,6 +137,8 @@ enum Theme {
         case .xcodeDark: tones = (0xEF8772,0xC793F7,0xDE9F2E)
         case .gruvboxLight: tones = (0x59600F,0x87550C,0xAF3A03)
         case .gruvboxDark: tones = (0xB8BB26,0xFABD2F,0xFE8019)
+        case .paper,.sage: tones = (0x22673E,0x785A22,0xB23D2F)
+        case .midnight,.oled: tones = (0x79DEB4,0xEEC87A,0xF59784)
         case .solarizedDark: tones = (0x56C5AE,0xE2B853,0xF08357)
         }
         switch kind {
@@ -143,6 +151,12 @@ enum Theme {
         color(syntaxHex(kind,palette:palette,profile:pluginTheme == nil ? profile : nil))
     }
     static let defaultFontSize: CGFloat = 14
+    static var terminalFont: NSFont {
+        let size = CGFloat(Int(PreferencesSync.value("terminalFontSize")) ?? Int(fontSize))
+        let name = PreferencesSync.value("terminalFontFamily")
+        if let font = EditorFonts.resolve(name,size:size),font.isFixedPitch { return font }
+        return .monospacedSystemFont(ofSize:size,weight:.regular)
+    }
     static var fontSize: CGFloat {
         get { let value = UserDefaults.standard.double(forKey: "editorFontSize"); return value == 0 ? defaultFontSize : max(11, min(30, value)) }
         set { UserDefaults.standard.set(newValue, forKey: "editorFontSize") }

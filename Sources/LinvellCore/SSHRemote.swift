@@ -559,7 +559,17 @@ try:
             tasks += [dict(label='npm: '+k,command='npm run '+shlex.quote(k)) for k in sorted(scripts)]
         if os.path.isfile(os.path.join(path,'Package.swift')): tasks += [dict(label='Swift: run',command='swift run'),dict(label='Swift: test',command='swift test')]
         if os.path.isfile(os.path.join(path,'Makefile')): tasks.append(dict(label='Make',command='make'))
-        reply=dict(path=path,tasks=tasks)
+        tools={}
+        for folder in ('.venv','venv','.conda','env',''):
+            prefix=os.path.join(path,folder)
+            if not any(os.path.exists(os.path.join(prefix,key)) for key in ('pyvenv.cfg','conda-meta')): continue
+            for name in ('python','python3'):
+                executable=os.path.join(prefix,'bin',name)
+                if os.path.isfile(executable) and os.access(executable,os.X_OK):
+                    tools['projectPython']=executable
+                    break
+            if tools: break
+        reply=dict(path=path,tasks=tasks,tools=tools)
     elif op=='create':
         if req.get('repositoryRoot'): path=new_workspace_item(path,req['repositoryRoot'])
         with open(path,'xb') as f: pass

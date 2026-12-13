@@ -8,6 +8,7 @@ public struct SourceFold: Equatable {
 public struct SourceAnalysis {
     public init() {}
     public var tokens: [SourceToken] = []
+    public var bracketDepth: [Int:Int] = [:]
     public var pairs: [Int:Int] = [:]
     public var folds: [SourceFold] = []
     public var ignored: [NSRange] = []
@@ -113,7 +114,7 @@ public enum SourceSyntax {
             else if let expected: UInt16 = ch == 41 ? 40 : ch == 93 ? 91 : ch == 125 ? 123 : nil {
                 if let last = stack.last,last.0 == expected {
                     stack.removeLast()
-                    if result.pairs.count < 200_000 { result.pairs[last.1] = i; result.pairs[i] = last.1 }; fold(last.1,i)
+                    if result.pairs.count < 200_000 { result.pairs[last.1] = i; result.pairs[i] = last.1; result.bracketDepth[last.1] = stack.count; result.bracketDepth[i] = stack.count }; fold(last.1,i)
                 }
             }
             i += 1

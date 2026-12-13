@@ -56,6 +56,8 @@ Linvell 0.2.3 and later include [native plugin installation and management](docs
 
 Linvell 0.2.0 includes the P1–P5 plugin APIs: an independent Swift process SDK, document events, commands/menus/shortcuts, versioned edits, layered configuration/state, native views and resources, LSP/task/DAP programs, logs and SSH workspace execution. Start with [the bilingual plugin guide](https://linvell.fuluwa.top/plugins.html), [`Examples/HelloPlugin`](Examples/HelloPlugin) or [`Examples/ToolPlugin`](Examples/ToolPlugin). Code plugins have the user account’s OS access; manifest permissions gate editor APIs, not a security sandbox. See [P4/P5 verification and limits](docs/verification/plugins-p4-p5.md). The standalone SDK is `Sources/LinvellPluginKit`; Linux builds produce plugin programs, while Linvell remains a macOS app.
 
+[Editor guide / 编辑器使用说明](docs/EDITOR.md) · Large files, Markdown, terminals, Python, HTTP, appearance and navigation.
+
 ## Run the current script / 运行当前脚本
 
 Save the file and press **⇧⌘B** to open **Run & Preview**. Linvell suggests `python3` for `.py`, and `sh`, `bash`, `zsh` or `fish` for the matching script extension. If a custom command is already present, select **Current Script** in the task menu. Check the interpreter and arguments, then click **Run**. SSH workspaces run the command on the remote host. The interpreter must be available there.

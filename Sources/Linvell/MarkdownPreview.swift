@@ -5,7 +5,8 @@ import Ink
 import LinvellCore
 
 enum MarkdownRendering {
-    static func html(_ text: String,colors: [UInt32],profile: Theme.Profile? = nil,lines: LineIndex? = nil) -> String {
+    static func html(_ text: String,colors: [UInt32],profile: Theme.Profile? = nil,lines: LineIndex? = nil,fontSize: Int = 16,fontFamily: String = "System") -> String {
+        let family = ["Georgia","Helvetica Neue","Menlo","Palatino","PingFang SC","Songti SC"].contains(fontFamily) ? "'"+fontFamily+"'," : ""
         let color = { (index: Int) in String(format:"#%06X",colors[index]) }
         let lines = lines ?? LineIndex(text)
         var parser = MarkdownParser()
@@ -14,7 +15,7 @@ enum MarkdownRendering {
                 guard input.markdown.base == text,let tagEnd = input.html.firstIndex(of:">") else { return input.html }
                 let range = NSRange(input.markdown.startIndex..<input.markdown.endIndex,in:text)
                 var html = target == .codeBlocks ? highlightedCodeBlock(input.html) : input.html
-                html.insert(contentsOf:" data-source-line=\"\(lines.line(at:range.location)+1)\"",at:tagEnd)
+                html.insert(contentsOf:" data-source-line=\"\(lines.line(at:range.location)+1)\" data-source-start=\"\(range.location)\" data-source-length=\"\(range.length)\"",at:tagEnd)
                 return html
             })
         }
@@ -25,10 +26,10 @@ enum MarkdownRendering {
         let content = text.utf8.count <= 2*1024*1024 ? parser.html(from:text) : "<p>Markdown preview is limited to 2 MiB. The source remains available in the editor.</p>"
         return """
         <!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-        <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src linvell-preview: data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+        <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src linvell-preview: data:; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'none'">
         <style>
-        :root{color-scheme:light dark}*{box-sizing:border-box}body{margin:0;padding:32px clamp(24px,5vw,64px);background:\(color(0));color:\(color(2));font:16px/1.7 -apple-system,BlinkMacSystemFont,sans-serif;overflow-wrap:anywhere}
-        main{max-width:900px;margin:auto}h1,h2,h3,h4,h5,h6{line-height:1.3;margin:1.7em 0 .65em;font-weight:650}h1{font-size:2em}h2{font-size:1.5em;border-bottom:1px solid \(color(7));padding-bottom:.3em}main>:first-child{margin-top:0}a{color:\(color(4));text-underline-offset:3px}p,ul,ol,pre,blockquote,table{margin:0 0 1.1em}li+li{margin-top:.25em}code{font: .88em/1.6 ui-monospace,SFMono-Regular,Menlo,monospace;background:\(color(1));padding:.15em .35em;border-radius:4px}pre{padding:18px 20px;background:\(color(1));border:1px solid \(color(7));border-radius:8px;overflow:auto;overflow-wrap:normal}pre code{padding:0;background:none;white-space:pre}\(syntaxCSS)blockquote{margin-left:0;padding:6px 20px;border-left:4px solid \(color(4));color:\(color(3))}blockquote p:last-child{margin-bottom:0}img{max-width:100%;height:auto;border-radius:6px}table{border-collapse:collapse;display:block;overflow:auto}th,td{padding:9px 14px;border:1px solid \(color(7));text-align:left}th{background:\(color(1))}hr{border:0;border-top:1px solid \(color(7));margin:2em 0}
+        :root{color-scheme:light dark}*{box-sizing:border-box}body{margin:0;padding:32px clamp(24px,5vw,64px);background:\(color(0));color:\(color(2));font:\(fontSize)px/1.7 \(family)-apple-system,BlinkMacSystemFont,sans-serif;overflow-wrap:anywhere}
+        [contenteditable]{outline:2px solid currentColor;white-space:pre-wrap}main{max-width:900px;margin:auto}h1,h2,h3,h4,h5,h6{line-height:1.3;margin:1.7em 0 .65em;font-weight:650}h1{font-size:2em}h2{font-size:1.5em;border-bottom:1px solid \(color(7));padding-bottom:.3em}main>:first-child{margin-top:0}a{color:\(color(4));text-underline-offset:3px}p,ul,ol,pre,blockquote,table{margin:0 0 1.1em}li+li{margin-top:.25em}code{font: .88em/1.6 ui-monospace,SFMono-Regular,Menlo,monospace;background:\(color(1));padding:.15em .35em;border-radius:4px}pre{padding:18px 20px;background:\(color(1));border:1px solid \(color(7));border-radius:8px;overflow:auto;overflow-wrap:normal}pre code{padding:0;background:none;white-space:pre}\(syntaxCSS)blockquote{margin-left:0;padding:6px 20px;border-left:4px solid \(color(4));color:\(color(3))}blockquote p:last-child{margin-bottom:0}img{max-width:100%;height:auto;border-radius:6px}table{border-collapse:collapse;display:block;overflow:auto}th,td{padding:9px 14px;border:1px solid \(color(7));text-align:left}th{background:\(color(1))}hr{border:0;border-top:1px solid \(color(7));margin:2em 0}
         </style></head><body><main data-source-lines="\(lines.starts.count)">\(content)</main></body></html>
         """
     }
@@ -84,6 +85,13 @@ final class MarkdownPreview: NSView, WKNavigationDelegate {
     private var lastScrollAnchor = DocumentScrollAnchor(line:1,progress:0)
     private var sourceLines = 1
     var onScroll: ((DocumentScrollAnchor) -> Void)?
+    private var revision = 0
+    private var displayedRevision = 0
+    private var pageReady = false
+    private var wantsMath = false,wantsCharts = false
+    private var loadedMath = false,loadedCharts = false
+    var onEdit: ((Any,Int) -> Void)?
+    func edit(_ body: Any) { onEdit?(body,revision) }
     var openFile: ((URL) -> Void)?
     init(root: URL,html: Bool = false) {
         isHTML = html
@@ -93,6 +101,8 @@ final class MarkdownPreview: NSView, WKNavigationDelegate {
         configuration.defaultWebpagePreferences.allowsContentJavaScript = html
         if !html {
             configuration.userContentController.add(scrollBridge,contentWorld:.defaultClient,name:"linvellScroll")
+            configuration.userContentController.add(scrollBridge,contentWorld:.defaultClient,name:"linvellEdit")
+            configuration.userContentController.addUserScript(WKUserScript(source:MarkdownTools.asset("preview.js"),injectionTime:.atDocumentEnd,forMainFrameOnly:true,in:.defaultClient))
             configuration.userContentController.addUserScript(WKUserScript(source:PreviewScrollScript.source,injectionTime:.atDocumentEnd,forMainFrameOnly:true,in:.defaultClient))
         }
         configuration.setURLSchemeHandler(resources,forURLScheme:"linvell-preview")
@@ -108,18 +118,51 @@ final class MarkdownPreview: NSView, WKNavigationDelegate {
         work?.cancel(); let token = UUID(); generation = token
         let colors = Theme.palette
         let profile = Theme.pluginTheme == nil ? Theme.profile : nil
+        revision += 1
+        let nextRevision = revision
+        let fontSize = Int(UserDefaults.standard.string(forKey:"previewFontSize") ?? "") ?? 16
+        let family = PreferencesSync.value("previewFontFamily")
         let rawHTML = isHTML
         let item = DispatchWorkItem { [weak self] in
             let lines = rawHTML ? nil : LineIndex(text)
             let count = lines?.starts.count ?? 1
-            let html = rawHTML ? Self.documentHTML(text) : MarkdownRendering.html(text,colors:colors,profile:profile,lines:lines)
+            let html = rawHTML ? Self.documentHTML(text) : MarkdownRendering.html(text,colors:colors,profile:profile,lines:lines,fontSize:fontSize,fontFamily:family)
+            let math = text.contains("$"),charts = html.contains("language-mermaid")
             DispatchQueue.main.async { [weak self] in
                 guard let self,self.generation == token else { return }
+                self.displayedRevision = nextRevision
                 self.sourceLines = count
-                self.webView.loadHTMLString(html,baseURL:URL(string:"linvell-preview://document/")!)
+                self.wantsMath = math; self.wantsCharts = charts
+                if self.pageReady && !rawHTML { self.patch(html) }
+                else { self.loadPage(html) }
             }
         }
         work = item; DispatchQueue.global(qos:.userInitiated).asyncAfter(deadline:.now()+0.2,execute:item)
+    }
+    private func loadPage(_ html: String) {
+        pageReady = false; loadedMath = false; loadedCharts = false
+        webView.loadHTMLString(html,baseURL:URL(string:"linvell-preview://document/")!)
+    }
+    private func patch(_ html: String?) {
+        var script = ""
+        if wantsMath && !loadedMath {
+            loadedMath = true
+            script += MarkdownTools.asset("katex.min.js")+"\n;"+MarkdownTools.asset("auto-render.min.js")+"\n;"
+            script += "const css=document.createElement('style');css.textContent=mathCSS;document.head.appendChild(css);"
+        }
+        if wantsCharts && !loadedCharts {
+            loadedCharts = true
+            script += MarkdownTools.asset("mermaid.min.js").replacingOccurrences(of:"globalThis.__esbuild_esm_mermaid_nm",with:"__esbuild_esm_mermaid_nm")+"\n;window.mermaid=mermaid;mermaid.initialize({startOnLoad:false,securityLevel:'strict',htmlLabels:false,flowchart:{htmlLabels:false},theme:dark?'dark':'default',suppressErrorRendering:true});"
+        }
+        script += "\nreturn window.__linvellPatch(content,version);"
+        let args: [String:Any] = ["content":html as Any? ?? NSNull(),"version":displayedRevision,"dark":Theme.isDark,
+            "mathCSS":script.contains("mathCSS") ? MarkdownTools.asset("katex.min.css") : ""]
+        let token = generation
+        webView.callAsyncJavaScript(script,arguments:args,in:nil,in:.defaultClient) { [weak self] result in
+            guard let self,self.generation == token else { return }
+            if case .success(let applied) = result,applied as? Bool == true { return }
+            if let html { self.loadPage(html) }
+        }
     }
     // Both directions share a key so only the latest gesture wins each frame.
     private func syncOnFrame(_ work: @escaping (MarkdownPreview) -> Void) {
@@ -144,7 +187,10 @@ final class MarkdownPreview: NSView, WKNavigationDelegate {
         lastScrollAnchor = anchor
         syncOnFrame { $0.onScroll?(anchor) }
     }
-    func webView(_ webView: WKWebView,didFinish navigation: WKNavigation!) { scrollFromSource(lastScrollAnchor) }
+    func webView(_ webView: WKWebView,didFinish navigation: WKNavigation!) {
+        if !isHTML { pageReady = true; patch(nil) }
+        scrollFromSource(lastScrollAnchor)
+    }
     static func documentHTML(_ source: String) -> String {
         let policy = "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; img-src linvell-preview: https: data:; style-src linvell-preview: https: 'unsafe-inline'; script-src linvell-preview: https: 'unsafe-inline'; font-src linvell-preview: https: data:; connect-src https: wss:; base-uri 'none'; form-action 'none'\">"
         if let head = source.range(of:"<head(?:\\s[^>]*)?>",options:[.regularExpression,.caseInsensitive]) {

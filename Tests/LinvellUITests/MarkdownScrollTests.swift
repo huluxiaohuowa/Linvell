@@ -50,3 +50,35 @@ final class MarkdownScrollTests: XCTestCase {
         XCTAssertLessThan(pane.scroll.contentView.bounds.minY,5,"Scrolling preview back to top must move the source too.")
     }
 }
+
+extension MarkdownScrollTests {
+    func testOfflineMathChartsPatchingAndEditing() throws {
+        _ = NSApplication.shared
+        let panel = MarkdownPreview(root:FileManager.default.temporaryDirectory)
+        let source = "# Title\n\nHello\n\n$x^2$\n\n```mermaid\ngraph TD\nA-->B\n```\n"
+        panel.render(source)
+        func poll(_ expression: String) -> Bool {
+            let limit = Date().addingTimeInterval(8)
+            repeat {
+                RunLoop.current.run(until:Date().addingTimeInterval(0.1))
+                if (try? evaluate(expression,in:panel.webView)) as? Bool == true { return true }
+            } while Date() < limit
+            return false
+        }
+        XCTAssertTrue(poll("!!document.querySelector('.katex')"))
+        XCTAssertTrue(poll("!!document.querySelector('pre svg')"))
+        _ = try evaluate("window.oldTitle=document.querySelector('h1');true",in:panel.webView)
+        let updated = source.replacingOccurrences(of:"Hello",with:"Edited")
+        panel.render(updated)
+        XCTAssertTrue(poll("document.querySelector('p')?.textContent==='Edited' && window.oldTitle===document.querySelector('h1')"))
+        let done = expectation(description:"write through")
+        panel.onEdit = { body,version in
+            let result = MarkdownTools.edit(body,text:updated,revision:version)
+            XCTAssertEqual(result?.0,(updated as NSString).range(of:"Edited"))
+            XCTAssertEqual(result?.1,"Modified")
+            done.fulfill()
+        }
+        _ = try evaluate("(()=>{let p=document.querySelector('p');p.dispatchEvent(new MouseEvent('dblclick',{bubbles:true}));p.textContent='Modified';p.dispatchEvent(new Event('blur'));return true})()",in:panel.webView)
+        wait(for:[done],timeout:3)
+    }
+}

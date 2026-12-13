@@ -8,7 +8,11 @@ struct DocumentScrollAnchor {
 
 final class PreviewScrollBridge: NSObject, WKScriptMessageHandler {
     weak var preview: MarkdownPreview?
-    func userContentController(_ userContentController: WKUserContentController,didReceive message: WKScriptMessage) { preview?.receivedScroll(message.body) }
+    func userContentController(_ userContentController: WKUserContentController,didReceive message: WKScriptMessage) {
+        guard message.frameInfo.isMainFrame else { return }
+        if message.name == "linvellEdit" { preview?.edit(message.body) }
+        else { preview?.receivedScroll(message.body) }
+    }
 }
 
 enum PreviewScrollScript {
@@ -17,7 +21,7 @@ enum PreviewScrollScript {
       let requestedY = null, cache = null;
       const main = document.querySelector('main[data-source-lines]');
       if (!main) return;
-      const total = Math.max(1, Number(main.dataset.sourceLines));
+      const total = () => Math.max(1, Number(main.dataset.sourceLines));
       // Layout is stable during scrolling. Rebuild only after reflow.
       const invalidate = () => { cache = null; };
       new ResizeObserver(invalidate).observe(main);
@@ -43,7 +47,7 @@ enum PreviewScrollScript {
         if (progress >= .999) y = maximum();
         else if (progress > .001 && all.length) {
           const i = preceding(all,'line',line);
-          const a = all[i], b = all[i+1] || {line:total+1,y:document.documentElement.scrollHeight};
+          const a = all[i], b = all[i+1] || {line:total()+1,y:document.documentElement.scrollHeight};
           y = a.y+(b.y-a.y)*Math.max(0,Math.min(1,(line-a.line)/Math.max(1,b.line-a.line)));
         }
         window.scrollTo(0,Math.max(0,Math.min(maximum(),y)));
@@ -58,7 +62,7 @@ enum PreviewScrollScript {
         let line = 1;
         if (all.length) {
           const i = preceding(all,'y',y);
-          const a=all[i],b=all[i+1] || {line:total+1,y:document.documentElement.scrollHeight};
+          const a=all[i],b=all[i+1] || {line:total()+1,y:document.documentElement.scrollHeight};
           line=a.line+(b.line-a.line)*Math.max(0,Math.min(1,(y-a.y)/Math.max(1,b.y-a.y)));
         }
         window.webkit.messageHandlers.linvellScroll.postMessage({line,progress:max > 0 ? Math.max(0,Math.min(1,y/max)) : 0});

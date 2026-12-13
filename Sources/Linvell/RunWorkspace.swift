@@ -12,6 +12,7 @@ final class RunWorkspace: NSView, LocalProcessTerminalViewDelegate {
     let preview: WKWebView
     let status = Theme.label("",size:12,color:Theme.secondary)
     var terminal: LocalProcessTerminalView?
+    private var remotePython: String?,scriptPath: String?
     private var scriptCommand: String?
     var forward: Process?
     var forwardLog: FileHandle?
@@ -32,9 +33,9 @@ final class RunWorkspace: NSView, LocalProcessTerminalViewDelegate {
         presets.target = self; presets.action = #selector(selectTask)
         status.stringValue = (remote.map { "SSH · "+$0.host } ?? L.text("Local"))+" · "+directory
         let panes = ResizablePanes(); panes.addArrangedSubview(output); panes.addArrangedSubview(preview)
-        Theme.pin(Theme.stack([Theme.label("Run & Preview",size:24,weight:.semibold),status,Theme.stack([presets,command,run,stop],spacing:10),Theme.stack([url,show,reload],spacing:10),panes],orientation:.vertical,spacing:14),in:self,inset:20)
+        Theme.pin(Theme.stack([Theme.label("Run & Preview",size:24,weight:.semibold),status,Theme.stack([presets,Theme.button("slider.horizontal.3",help:"Run Configuration",target:self,action:#selector(configureRun)),command,run,stop],spacing:10),Theme.stack([url,show,reload],spacing:10),panes],orientation:.vertical,spacing:14),in:self,inset:20)
         presets.addItem(withTitle:L.text("Custom command"))
-        loadTasks()
+        addProfiles(); loadTasks()
     }
     required init?(coder: NSCoder) { fatalError() }
     deinit { terminate(); closeForward() }
@@ -48,9 +49,14 @@ final class RunWorkspace: NSView, LocalProcessTerminalViewDelegate {
     private func loadTasks() {
         let directory = directory,remote = remote
         DispatchQueue.global(qos:.userInitiated).async { [weak self] in
-            let tasks = remote.flatMap { try? $0.request("tasks",path:directory).tasks } ?? (remote == nil ? RunTasks.discover(at:URL(fileURLWithPath:directory)) : [])
+            let response = remote.flatMap { try? $0.request("tasks",path:directory) }
+            let tasks = response?.tasks ?? (remote == nil ? RunTasks.discover(at:URL(fileURLWithPath:directory)) : [])
             DispatchQueue.main.async {
                 guard let self else { return }
+                if let python = response?.tools?["projectPython"],python.hasPrefix("/"),python.rangeOfCharacter(from:.controlCharacters) == nil {
+                    self.remotePython = python
+                    if let path = self.scriptPath { self.setCurrentScript(path) }
+                }
                 for task in tasks {
                     let item = NSMenuItem(title:task.label,action:nil,keyEquivalent:"")
                     item.representedObject = task.command
@@ -60,11 +66,16 @@ final class RunWorkspace: NSView, LocalProcessTerminalViewDelegate {
         }
     }
     func setCurrentScript(_ path: String?) {
+        scriptPath = path
         let previous = scriptCommand
         let selectedScript = previous != nil && presets.indexOfSelectedItem == 1
         if selectedScript { presets.selectItem(at:0) }
         if previous != nil { presets.removeItem(at:1) }
         scriptCommand = path.flatMap(RunTasks.scriptCommand)
+        if let path,scriptCommand?.hasPrefix("python3 ") == true,
+           let python = remote == nil ? RunTasks.python(at:URL(fileURLWithPath:directory))?.path : remotePython {
+            scriptCommand = SSHRemote.quote(python)+" "+RunTasks.directoryExpression(path)
+        }
         let replace = command.stringValue.isEmpty || (selectedScript && command.stringValue == previous)
         if let scriptCommand {
             let item = NSMenuItem(title:L.text("Current Script"),action:nil,keyEquivalent:"")
@@ -77,13 +88,14 @@ final class RunWorkspace: NSView, LocalProcessTerminalViewDelegate {
         }
     }
     @objc private func selectTask() {
+        if let profile = presets.selectedItem?.representedObject as? RunProfile { command.stringValue = (try? profile.invocation()) ?? ""; return }
         if let value = presets.selectedItem?.representedObject as? String { command.stringValue = value }
     }
     @objc func run() {
         guard !running,!command.stringValue.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else { return }
         terminal?.removeFromSuperview()
         let term = DisplayPacedTerminalView(frame:output.bounds); terminal = term; term.processDelegate = self
-        term.font = .monospacedSystemFont(ofSize:Theme.fontSize,weight:.regular)
+        term.font = Theme.terminalFont
         term.nativeBackgroundColor = Theme.canvas; term.nativeForegroundColor = Theme.foreground; term.caretColor = Theme.accent
         Theme.pin(term,in:output)
         let args: [String],executable: String

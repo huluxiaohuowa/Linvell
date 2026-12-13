@@ -36,6 +36,7 @@ final class OpenDocument: NSObject, NSTextStorageDelegate {
     let syntax = EditorSyntaxState()
     var detectedIndentation: EditorIndentation?
     var previewURL: URL?
+    var inlineHints: [Int:String] = [:]
     var codeDiagnostics: [CodeDiagnostic] = []
     var markdownPreview = false
     var remote: RemoteDocument?
@@ -65,7 +66,19 @@ final class OpenDocument: NSObject, NSTextStorageDelegate {
         // delegate. Never carry old hidden offsets across a text replacement.
         for manager in textStorage.layoutManagers.compactMap({ $0 as? FoldingLayoutManager }) where !manager.hidden.isEmpty { manager.hidden = [] }
         let old = NSRange(location:editedRange.location,length:editedRange.length-delta)
-        lines.apply(range:old,replacement:(textStorage.string as NSString).substring(with:editedRange))
+        let value = (textStorage.string as NSString).substring(with:editedRange)
+        syntax.simpleEdit = nil; inlineHints.removeAll()
+        if old.length == 0,editedRange.location > 0,value.utf8.count < 128,
+           value.utf8.allSatisfy({ (65...90).contains($0) || (97...122).contains($0) || (48...57).contains($0) || $0 == 95 }) {
+            let ns = textStorage.string as NSString
+            let line = ns.lineRange(for:editedRange)
+            if line.length < 8192,ns.substring(with:line).unicodeScalars.allSatisfy({
+                CharacterSet.alphanumerics.contains($0) || " _.,=+-;\n\t".unicodeScalars.contains($0)
+            }),ns.substring(with:NSRange(location:line.location,length:editedRange.location-line.location)).contains(where:{ $0.isLetter }) {
+                syntax.simpleEdit = (editedRange,delta)
+            }
+        }
+        lines.apply(range:old,replacement:value)
     }
 }
 
@@ -237,7 +250,14 @@ final class EditorTextView: NSTextView {
         let text = string as NSString
         let tab = indentation.width
         let advance = (" " as NSString).size(withAttributes:[.font:Theme.editorFont]).width
-        Theme.secondary.withAlphaComponent(0.22).setFill()
+        let selection = selectedRange().location
+        let selectedStart = document.lines.starts[document.lines.line(at:selection)]
+        var cursor = selectedStart,depth = 0
+        while cursor < text.length,depth < 256 {
+            let c = text.character(at:cursor)
+            if c == 9 { depth += tab-depth%tab } else if c == 32 { depth += 1 } else { break }
+            cursor += 1
+        }
         manager.enumerateLineFragments(forGlyphRange:glyphs) { fragment,_,_,range,_ in
             guard range.length > 0 else { return }
             let offset = manager.characterIndexForGlyph(at:range.location)
@@ -253,12 +273,15 @@ final class EditorTextView: NSTextView {
             guard column >= tab,position < text.length,text.character(at:position) != 10 else { return }
             let start = origin.x+container.lineFragmentPadding
             for indentation in stride(from:0,to:column,by:tab) {
+                let active = indentation+tab == depth
+                (active ? Theme.accent.withAlphaComponent(0.65) : Theme.secondary.withAlphaComponent(0.22)).setFill()
                 NSRect(x:start+CGFloat(indentation)*advance,y:origin.y+fragment.minY,width:0.75,height:fragment.height).fill()
             }
         }
     }
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
+        drawDetails(dirtyRect)
         if let rect = normalCaretRect {
             NSGraphicsContext.saveGraphicsState(); bounds.clip()
             Theme.accent.withAlphaComponent(0.55).setFill(); rect.intersection(visibleRect).fill()
@@ -455,8 +478,13 @@ final class EditorPane: NSView, NSTextViewDelegate {
     var onTextChanged: (() -> Void)?
     var onFocus: (() -> Void)?
     var onScroll: ((DocumentScrollAnchor) -> Void)?
+    var onHintViewportChanged: (() -> Void)?
+    private var hintUpdate: DispatchWorkItem?
+    private var lastHintRow = 0
     private var followingPreviewScroll = false
     let minimap = EditorMinimap()
+    let sticky = NSButton()
+    let backdrop = EditorBackdrop()
     private var highlighting = false
     private var highlightWork: DispatchWorkItem?
     var paintedSyntaxRange: NSRange?
@@ -471,7 +499,7 @@ final class EditorPane: NSView, NSTextViewDelegate {
         textView.clipsToBounds = true; scroll.clipsToBounds = true
         scroll.contentView.clipsToBounds = true
         textView.document = document; textView.vimEnabled = vim
-        gutter.pane = self
+        gutter.pane = self; gutter.bookmarks = EditorBookmark.marks(for:document)
         minimap.pane = self
         minimap.setAccessibilityLabel(L.text("Code minimap"))
         NotificationCenter.default.addObserver(self,selector:#selector(sourceAnalysisChanged(_:)),name:EditorSyntaxState.changed,object:document)
@@ -499,16 +527,36 @@ final class EditorPane: NSView, NSTextViewDelegate {
         scroll.heightAnchor.constraint(equalTo:row.heightAnchor).isActive = true
         scroll.setContentCompressionResistancePriority(.defaultLow,for:.horizontal)
         minimap.heightAnchor.constraint(equalTo:row.heightAnchor).isActive = true
+        Theme.pin(backdrop,in:self); backdrop.refresh()
         Theme.pin(row,in:self)
+        sticky.isBordered = false; sticky.wantsLayer = true; sticky.alignment = .left
+        sticky.target = self; sticky.action = #selector(jumpSticky); sticky.isHidden = true
+        sticky.translatesAutoresizingMaskIntoConstraints = false; addSubview(sticky)
+        NSLayoutConstraint.activate([sticky.topAnchor.constraint(equalTo:scroll.topAnchor),
+            sticky.leadingAnchor.constraint(equalTo:scroll.leadingAnchor),sticky.trailingAnchor.constraint(equalTo:scroll.trailingAnchor),
+            sticky.heightAnchor.constraint(equalToConstant:26)])
         textView.statusChanged = { [weak self] in self?.onChange?() }
         NotificationCenter.default.addObserver(self, selector:#selector(scrolled),name:NSView.boundsDidChangeNotification,object:scroll.contentView)
         scroll.contentView.postsBoundsChangedNotifications = true
         highlight()
-        updatePreferences()
+        updatePreferences(); minimap.refreshGit()
     }
     required init?(coder: NSCoder) { fatalError() }
     deinit { NotificationCenter.default.removeObserver(self) }
-    @objc private func scrolled() { textView.cancelCodeHover(); gutter.needsDisplay = true; minimap.needsDisplay = true; paintSyntax(); if !followingPreviewScroll { onScroll?(scrollAnchor) } }
+    @objc private func scrolled() {
+        textView.cancelCodeHover(); refreshSticky()
+        gutter.needsDisplay = true; minimap.needsDisplay = true; paintSyntax()
+        if !followingPreviewScroll { onScroll?(scrollAnchor) }
+        guard onHintViewportChanged != nil,PreferencesSync.value("inlineHints") == "true" else { return }
+        hintUpdate?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            let row = Int(self.scrollAnchor.line)
+            if abs(row-self.lastHintRow) >= 60 { self.lastHintRow = row; self.onHintViewportChanged?() }
+        }
+        hintUpdate = work
+        DispatchQueue.main.asyncAfter(deadline:.now()+0.3,execute:work)
+    }
     var scrollAnchor: DocumentScrollAnchor {
         guard let manager = textView.layoutManager,let container = textView.textContainer,document.storage.length > 0 else { return DocumentScrollAnchor(line:1,progress:0) }
         let y = scroll.contentView.bounds.minY,origin = textView.textContainerOrigin
@@ -564,7 +612,7 @@ final class EditorPane: NSView, NSTextViewDelegate {
         let work = DispatchWorkItem { [weak self] in self?.highlight() }
         highlightWork = work; DispatchQueue.main.asyncAfter(deadline:.now()+0.15,execute:work)
     }
-    func textViewDidChangeSelection(_ notification: Notification) { revealSelection(); textView.synchronizeNativeSelection(); highlightBrackets(); gutter.needsDisplay = true; onFocus?(); onChange?() }
+    func textViewDidChangeSelection(_ notification: Notification) { revealSelection(); textView.needsDisplay = true; textView.synchronizeNativeSelection(); highlightBrackets(); gutter.needsDisplay = true; onFocus?(); onChange?() }
     func textDidBeginEditing(_ notification: Notification) { onFocus?() }
     func updateFont() {
         textView.font = Theme.editorFont
@@ -575,6 +623,7 @@ final class EditorPane: NSView, NSTextViewDelegate {
         textView.typingAttributes[.paragraphStyle] = paragraph; gutter.needsDisplay = true
     }
     func updatePreferences() {
+        backdrop.refresh(); refreshSticky(); textView.needsDisplay = true
         minimap.isHidden = PreferencesSync.value("showMinimap") != "true"
         updateFont(); setLineNumbersVisible(PreferencesSync.value("lineNumbers") == "true")
         let wrap = PreferencesSync.value("wordWrap") == "true"
@@ -608,6 +657,7 @@ final class EditorPane: NSView, NSTextViewDelegate {
         onChange?()
     }
     func applyCodeDiagnostics() {
+        minimap.needsDisplay = true
         let whole = NSRange(location:0,length:(document.storage.string as NSString).length)
         textView.layoutManager?.removeTemporaryAttribute(.underlineStyle,forCharacterRange:whole)
         for diagnostic in document.codeDiagnostics.prefix(500) {
@@ -625,6 +675,7 @@ final class LineNumbers: NSView {
     weak var editor: NSTextView?
     weak var pane: EditorPane?
     private lazy var width = widthAnchor.constraint(equalToConstant:46)
+    var bookmarks = Set<Int>()
     var foldHits: [(CGRect,Int)] = []
     override var isFlipped: Bool { true }
 
@@ -670,6 +721,9 @@ final class LineNumbers: NSView {
                 foldHits.append((CGRect(x:0,y:y,width:15,height:18),row))
                 let mark = (pane.folding.hides(fold.range.location) ? "▸" : "▾") as NSString
                 mark.draw(at:NSPoint(x:2,y:y),withAttributes:[.font:NSFont.systemFont(ofSize:12),.foregroundColor:Theme.accent])
+            }
+            if bookmarks.contains(row) {
+                Theme.accent.setFill(); NSBezierPath(ovalIn:NSRect(x:bounds.maxX-7,y:y+4,width:6,height:6)).fill()
             }
             let label = numberLabel(row:row,current:current) as NSString
             let attrs: [NSAttributedString.Key:Any] = [.font:NSFont.monospacedDigitSystemFont(ofSize:11,weight:row == current ? .medium : .regular),.foregroundColor:row == current ? Theme.foreground : Theme.secondary]

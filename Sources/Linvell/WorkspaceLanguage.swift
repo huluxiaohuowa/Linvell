@@ -31,6 +31,7 @@ extension WorkspaceController {
         if let current { synchronizeLanguage(current) }
     }
     func codeDocumentSaved(_ document: OpenDocument,savedVersion: Int? = nil) {
+        panes.filter { $0.document === document }.forEach { $0.minimap.refreshGit() }
         pluginDocumentSaved(document,revision:savedVersion ?? document.buffer.revision)
         if let metadata = codeSnapshot(document,forClosing:true) {
             let directory = metadata.path.hasSuffix("/.linvell/settings.json") ? URL(fileURLWithPath:metadata.path).deletingLastPathComponent().deletingLastPathComponent().path : metadata.root
@@ -115,6 +116,10 @@ extension WorkspaceController {
     func synchronizeLanguage(_ document: OpenDocument,pullDiagnostics: Bool = true) {
         guard !panes.contains(where:{ $0.document === document && $0.textView.hasMarkedText() }),let snapshot = codeSnapshot(document),LanguageTools.cached(snapshot.language,remote:snapshot.remote,root:snapshot.root).enabled else { return }
         let services = languageServices
+        let hints = pullDiagnostics && PreferencesSync.value("inlineHints") == "true" && current === document
+        let first = hints ? max(0,Int(activePane?.scrollAnchor.line ?? 1)-20) : 0
+        let last = min(document.lines.starts.count-1,first+220)
+        let endColumn = (last+1 < document.lines.starts.count ? document.lines.starts[last+1]-1 : document.storage.length)-document.lines.starts[last]
         let ticket = LanguageQueryTicket(); languageSyncs.removeValue(forKey:snapshot.id)?.cancel(); languageSyncs[snapshot.id] = ticket
         ticket.schedule { [weak self] in
             guard !ticket.cancelled else { return }
@@ -122,9 +127,16 @@ extension WorkspaceController {
                 let session = try services.session(language:snapshot.language,root:snapshot.root,remote:snapshot.remote)
                 guard !ticket.cancelled else { return }
                 self?.observeDiagnostics(session,snapshot:snapshot)
+                let documentID = snapshot.id
                 DispatchQueue.main.async { [weak self] in
                     guard self?.current?.buffer.id == snapshot.id else { return }
                     self?.languageStatus.stringValue = snapshot.language.title+" · "+L.text("Connected")
+                    if session.capabilities["inlayHintProvider"] != nil,session.capabilities["inlayHintProvider"] as? Bool != false {
+                        self?.activePane?.onHintViewportChanged = { [weak self] in
+                            guard let self,let current = self.current,current.buffer.id == documentID else { return }
+                            self.synchronizeLanguage(current)
+                        }
+                    }
                     let key = LanguageTools.scope(remote:snapshot.remote,root:snapshot.root)+"|"+snapshot.language.id
                     self?.languageCompletionTriggers[key] = Set((session.capabilities["completionProvider"] as? [String:Any])?["triggerCharacters"] as? [String] ?? [])
                     let signature = session.capabilities["signatureHelpProvider"] as? [String:Any]
@@ -137,6 +149,22 @@ extension WorkspaceController {
                         for (uri,report) in related where report["kind"] as? String != "unchanged" {
                             self?.receiveCodeDiagnostics(uri:uri,values:report["items"] as? [[String:Any]] ?? [],version:report["version"] as? Int,snapshot:snapshot)
                         }
+                    }
+                }
+                if hints,first <= last,session.capabilities["inlayHintProvider"] != nil,session.capabilities["inlayHintProvider"] as? Bool != false,!ticket.cancelled {
+                    let range = ["start":["line":first,"character":0],"end":["line":last,"character":endColumn]]
+                    let params: [String:Any] = ["textDocument":["uri":snapshot.uri],"range":range]
+                    guard let items = try? session.rpc.request("textDocument/inlayHint",params:params,timeout:4,cancellation:ticket.cancellation) as? [[String:Any]] else { return }
+                    var labels = [Int:[String]]()
+                    for item in items.prefix(800) {
+                        guard let row = (item["position"] as? [String:Int])?["line"],row >= first,row <= last else { continue }
+                        let label = item["label"] as? String ?? (item["label"] as? [[String:Any]])?.compactMap { $0["value"] as? String }.joined() ?? ""
+                        if !label.isEmpty { labels[row,default:[]].append(String(label.prefix(80))) }
+                    }
+                    let result = labels.mapValues { $0.joined(separator:" · ") }
+                    DispatchQueue.main.async { [weak self] in
+                        guard !ticket.cancelled,let self,let current = self.current,current.buffer.id == snapshot.id,current.buffer.revision == snapshot.version else { return }
+                        current.inlineHints = result; self.panes.forEach { $0.textView.needsDisplay = true }
                     }
                 }
             } catch is CancellationError { return }

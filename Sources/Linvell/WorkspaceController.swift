@@ -110,6 +110,23 @@ final class WorkspaceController: NSWindowController, NSWindowDelegate, NSOutline
     private var editorCard: NSView?
     let titleBarBacking = NSView()
     private let workspaceHeader = NSView()
+    private var focusState: (Bool,Bool)?
+    private var areaHeight: NSLayoutConstraint?
+    private var headerHeight: NSLayoutConstraint?
+    private var footerHeight: NSLayoutConstraint?
+    private weak var footerView: NSView?
+    @objc func toggleFocusMode() {
+        if let previous = focusState {
+            sidebar.isHidden = previous.0; activity.isHidden = previous.1; focusState = nil
+        } else {
+            focusState = (sidebar.isHidden,activity.isHidden); sidebar.isHidden = true; activity.isHidden = true
+        }
+        let focus = focusState != nil
+        workspaceHeader.subviews.first?.isHidden = focus
+        footerView?.subviews.forEach { $0.isHidden = focus }
+        headerHeight?.constant = focus ? 0 : 38; footerHeight?.constant = focus ? 0 : 24
+        areaHeight?.constant = focus ? 0 : -62; body.adjustSubviews()
+    }
     let workspaceBackdrop = NSVisualEffectView()
     private let workspaceOpacityFill = NSView()
     let status = Theme.label("Ready",size:11,color:Theme.secondary)
@@ -123,6 +140,12 @@ final class WorkspaceController: NSWindowController, NSWindowDelegate, NSOutline
     var vimEnabled = UserDefaults.standard.bool(forKey:"vimEnabled")
     var terminal: LocalProcessTerminalView?
     var terminalHost: NSView?
+    var terminalGroups: [ResizablePanes] = []
+    private var terminalTabs = NSSegmentedControl()
+    private var terminalArea = NSView()
+    private var allTerminals: [LocalProcessTerminalView] {
+        terminalGroups.flatMap { $0.arrangedSubviews.compactMap { $0 as? LocalProcessTerminalView } }
+    }
     var agentWorkspace: AgentWorkspace?
     var agentWorkspaces: [AgentWorkspace] = []
     var agentFileMonitor: AgentFileMonitor?
@@ -220,7 +243,7 @@ final class WorkspaceController: NSWindowController, NSWindowDelegate, NSOutline
             workspaceOpacityFill.bottomAnchor.constraint(equalTo:workspaceBackdrop.bottomAnchor)
         ])
         updateWorkspaceMaterial()
-        header.heightAnchor.constraint(equalToConstant:38).isActive = true
+        headerHeight = header.heightAnchor.constraint(equalToConstant:38); headerHeight?.isActive = true
         let command = NSButton(title:L.text("Quick Open…   ⌘P"),target:self,action:#selector(quickOpen))
         command.image = NSImage(systemSymbolName:"magnifyingglass",accessibilityDescription:nil)?
             .withSymbolConfiguration(.init(pointSize:12,weight:.medium))
@@ -262,10 +285,10 @@ final class WorkspaceController: NSWindowController, NSWindowDelegate, NSOutline
         body.heightAnchor.constraint(equalTo:area.heightAnchor).isActive = true
         shell.addArrangedSubview(area)
         area.widthAnchor.constraint(equalTo:shell.widthAnchor).isActive = true
-        area.heightAnchor.constraint(equalTo:shell.heightAnchor,constant:-62).isActive = true
+        areaHeight = area.heightAnchor.constraint(equalTo:shell.heightAnchor,constant:-62); areaHeight?.isActive = true
         breadcrumb.setContentCompressionResistancePriority(.defaultLow,for:.horizontal)
         let footer = Theme.stack([modeLabel,languageStatus,breadcrumb,NSView(),pluginStatusBar,status]); footer.edgeInsets = NSEdgeInsets(top:0,left:16,bottom:0,right:20)
-        footer.heightAnchor.constraint(equalToConstant:24).isActive = true; shell.addArrangedSubview(footer)
+        footerView = footer; footerHeight = footer.heightAnchor.constraint(equalToConstant:24); footerHeight?.isActive = true; shell.addArrangedSubview(footer)
         footer.widthAnchor.constraint(equalTo:shell.widthAnchor).isActive = true
         setupActivity()
         setupSidebar(); setupCenter()
@@ -389,9 +412,7 @@ final class WorkspaceController: NSWindowController, NSWindowDelegate, NSOutline
     }
     func goToLine(_ line: Int) {
         guard let pane = activePane else { return }
-        let view = pane.textView, starts = pane.document.lines.starts
-        let offset = starts[min(starts.count,max(1,line))-1]
-        view.setSelectedRange(NSRange(location:offset,length:0)); view.scrollRangeToVisible(view.selectedRange()); window?.makeFirstResponder(view)
+        pane.jumpTo(min(pane.document.lines.starts.count,max(1,line))-1)
     }
     private func showSymbols() {
         if let current,codeSnapshot(current) != nil { indexedDocumentSymbols(); return }
@@ -587,7 +608,7 @@ final class WorkspaceController: NSWindowController, NSWindowDelegate, NSOutline
         if root?.url.path != url.resolvingSymlinksInPath().path { persistWorkspaceTabs() }
         resetLanguageServices()
         let wasRemote = remoteConnection != nil
-        if wasRemote {
+        if wasRemote || (terminalHost != nil && root?.url.path != url.resolvingSymlinksInPath().path) {
             guard mayCloseTerminal() else { return }; terminateTerminal()
             terminalHost?.removeFromSuperview(); terminalHost = nil; terminal = nil
         }
@@ -615,6 +636,14 @@ final class WorkspaceController: NSWindowController, NSWindowDelegate, NSOutline
         status.stringValue = L.format("Opening %@…",url.lastPathComponent)
         DispatchQueue.global(qos:.userInitiated).async { [weak self] in
             do {
+                if PagedFile.needsPaging(resolved) {
+                    DispatchQueue.main.async { [weak self] in
+                        guard let self,self.loading[resolved] == request else { return }
+                        self.loading.removeValue(forKey:resolved); self.updateStatus()
+                        if self.window?.isVisible == true { PagedWindow.showFile(resolved) }
+                    }
+                    return
+                }
                 let doc = try OpenDocument.load(resolved)
                 DispatchQueue.main.async { [weak self] in
                     guard let self,self.loading[resolved] == request else { return }
@@ -647,6 +676,12 @@ final class WorkspaceController: NSWindowController, NSWindowDelegate, NSOutline
                 let preview = MarkdownPreview(root:document.fileURL!.deletingLastPathComponent(),html:document.isHTML)
                 pane.onScroll = { [weak preview] in preview?.scrollFromSource($0) }
                 preview.onScroll = { [weak pane] in pane?.scrollFromPreview($0) }
+                preview.onEdit = { [weak self,weak pane,weak preview] body,version in
+                    guard let self,let pane,let preview,self.markdownView === preview,
+                          self.current === pane.document,pane.textView.isEditable,
+                          let (range,value) = MarkdownTools.edit(body,text:pane.textView.string,revision:version) else { NSSound.beep(); return }
+                    pane.textView.performMultiEdit([range],replacement:value)
+                }
                 preview.openFile = { [weak self] in self?.open($0) }; preview.render(document.buffer.text)
                 markdownView = preview; editors.addArrangedSubview(preview); editors.setPosition(editors.bounds.width/2,ofDividerAt:0)
             }
@@ -799,15 +834,18 @@ final class WorkspaceController: NSWindowController, NSWindowDelegate, NSOutline
             alert.runModal(); return false
         }
         if let runWorkspaceView,!runWorkspaceView.mayClose() { return false }
-        guard terminal?.process.running == true else { return true }
-        let alert = ThemedAlert(); alert.messageText = L.text("Close this terminal session?"); alert.informativeText = L.text("The shell and its running processes will be stopped.")
+        guard allTerminals.contains(where:{ $0.process.running }) else { return true }
+        let alert = ThemedAlert(); alert.messageText = L.text(allTerminals.count > 1 ? "Close all terminal sessions?" : "Close this terminal session?"); alert.informativeText = L.text("The shell and its running processes will be stopped.")
         alert.addButton(withTitle:L.text("Close Session")); alert.addButton(withTitle:L.text("Cancel"))
         return alert.runModal() == .alertFirstButtonReturn
     }
     func terminateTerminal() {
         gitWorkspaceView?.shutdown()
         runWorkspaceView?.shutdown()
-        guard let terminal else { return }
+        allTerminals.forEach(stopShell)
+        terminalGroups.removeAll(); terminal = nil; terminalHost?.removeFromSuperview(); terminalHost = nil
+    }
+    private func stopShell(_ terminal: LocalProcessTerminalView) {
         let process = terminal.process!
         if process.running {
             let foreground = tcgetpgrp(process.childfd)
@@ -865,6 +903,7 @@ final class WorkspaceController: NSWindowController, NSWindowDelegate, NSOutline
                 else {
                     let url = URL(fileURLWithPath:path)
                     guard (try? url.resourceValues(forKeys:[.isRegularFileKey,.isPackageKey])).map({ $0.isRegularFile == true || $0.isPackage == true }) == true else { return nil }
+                    guard FilePreview.kind(for:url) != nil || !PagedFile.needsPaging(url) else { return nil }
                     document = try? OpenDocument.load(url)
                 }
                 return document.map { (path,$0) }
@@ -1003,7 +1042,7 @@ final class WorkspaceController: NSWindowController, NSWindowDelegate, NSOutline
             if let icon = (row as? NSStackView)?.arrangedSubviews.first as? NSImageView { icon.image = FileIcon.image(for:documents[index].fileURL); icon.contentTintColor = icon.image?.isTemplate == true ? Theme.secondary : nil }
         }
         pluginDataViews.values.forEach { $0.refreshAppearance() }; pluginWindows.values.forEach { $0.refreshAppearance() }; renderPluginStatus()
-        if let terminal { configureTerminal(terminal) }
+        allTerminals.forEach(configureTerminal)
         if let current,let markdownView { markdownView.render(current.buffer.text) }
         if let search = sidebar.subviews.first as? ToolSidebar { search.table.reloadData() }
         else if sidebarKind != "files" { showSidebar(sidebarKind) }
@@ -1019,29 +1058,85 @@ final class WorkspaceController: NSWindowController, NSWindowDelegate, NSOutline
         if let host = terminalHost { host.isHidden.toggle(); content.adjustSubviews(); if !host.isHidden,let terminal { window?.makeFirstResponder(terminal) }; return }
         let host = Surface(Theme.canvas)
         host.translatesAutoresizingMaskIntoConstraints = false
-        let title = Theme.label("TERMINAL",size:11,color:Theme.secondary,weight:.semibold)
-        let bar = Theme.stack([title,NSView(),Theme.button("xmark",help:"Hide Terminal",target:self,action:#selector(toggleTerminal))]); bar.heightAnchor.constraint(equalToConstant:32).isActive = true
-        let term = DisplayPacedTerminalView(frame:NSRect(x:0,y:0,width:900,height:220))
-        configureTerminal(term)
-        let stack = Theme.stack([bar,term],orientation:.vertical,spacing:4)
-        Theme.pin(stack,in:host,inset:12)
-        terminal = term; terminalHost = host; content.addArrangedSubview(host)
+        terminalArea = NSView()
+        terminalTabs = NSSegmentedControl(labels:[],trackingMode:.selectOne,target:self,action:#selector(selectTerminal))
+        let bar = Theme.stack([terminalTabs,NSView(),
+            Theme.button("plus",help:"New Terminal",target:self,action:#selector(newShell)),
+            Theme.button("rectangle.split.2x1",help:"Split Terminal",target:self,action:#selector(splitShell)),
+            Theme.button("trash",help:"Close Terminal",target:self,action:#selector(closeShell)),
+            Theme.button("xmark",help:"Hide Terminal",target:self,action:#selector(toggleTerminal))])
+        bar.heightAnchor.constraint(equalToConstant:32).isActive = true
+        Theme.pin(Theme.stack([bar,terminalArea],orientation:.vertical,spacing:4),in:host,inset:12)
+        terminalHost = host; content.addArrangedSubview(host)
         let savedHeight = UserDefaults.standard.double(forKey:"terminalHeight")
         content.setPosition(max(120,content.bounds.height-(savedHeight > 100 ? savedHeight : 270)),ofDividerAt:0)
+        newShell()
+    }
+    @objc func newShell() {
+        guard let host = terminalHost else { toggleTerminal(); return }
+        host.isHidden = false; content.adjustSubviews()
+        let group = ResizablePanes()
+        terminalGroups.append(group); terminalTabs.segmentCount = terminalGroups.count
+        terminalTabs.selectedSegment = terminalGroups.count-1
+        selectTerminal(); launchShell(group)
+    }
+    @objc func splitShell() {
+        guard let host = terminalHost else { toggleTerminal(); splitShell(); return }
+        host.isHidden = false; content.adjustSubviews()
+        guard terminalGroups.indices.contains(terminalTabs.selectedSegment) else { return }
+        let group = terminalGroups[terminalTabs.selectedSegment]
+        guard group.arrangedSubviews.count < 2 else { NSSound.beep(); return }
+        launchShell(group)
+    }
+    @objc private func selectTerminal() {
+        let index = terminalTabs.selectedSegment
+        guard terminalGroups.indices.contains(index) else { return }
+        for i in terminalGroups.indices { terminalTabs.setLabel("〉 "+String(i+1),forSegment:i) }
+        terminalArea.subviews.forEach { $0.removeFromSuperview() }
+        let group = terminalGroups[index]; Theme.pin(group,in:terminalArea)
+        terminal = group.arrangedSubviews.last as? LocalProcessTerminalView
+        if let terminal { window?.makeFirstResponder(terminal) }
+    }
+    @objc private func closeShell() {
+        let index = terminalTabs.selectedSegment
+        guard terminalGroups.indices.contains(index) else { return }
+        let group = terminalGroups[index]
+        let sessions = group.arrangedSubviews.compactMap { $0 as? LocalProcessTerminalView }
+        guard let target = sessions.first(where:{ $0 === window?.firstResponder }) ?? sessions.last else { return }
+        if target.process.running {
+            let alert = ThemedAlert(); alert.messageText = L.text("Close this terminal session?")
+            alert.addButton(withTitle:L.text("Close Session")); alert.addButton(withTitle:L.text("Cancel"))
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
+        }
+        stopShell(target); target.removeFromSuperview()
+        if group.arrangedSubviews.isEmpty { terminalGroups.remove(at:index) }
+        if terminalGroups.isEmpty {
+            terminalHost?.removeFromSuperview(); terminalHost = nil; terminal = nil; content.adjustSubviews(); return
+        }
+        terminalTabs.segmentCount = terminalGroups.count; terminalTabs.selectedSegment = min(index,terminalGroups.count-1)
+        selectTerminal()
+    }
+    private func launchShell(_ group: ResizablePanes) {
+        let term = DisplayPacedTerminalView(frame:NSRect(x:0,y:0,width:900,height:220))
+        configureTerminal(term); group.addArrangedSubview(term); group.adjustSubviews(); terminal = term
         var env = ProcessInfo.processInfo.environment
         env["TERM"] = "xterm-256color"; env["COLORTERM"] = "truecolor"; env["TERM_PROGRAM"] = "Linvell"
         let shell = env["SHELL"] ?? "/bin/zsh"
         if let remote = remoteConnection {
-            let command = RunTasks.remoteShell(directory:remoteDirectory)
+            let command = RunTasks.remoteShell(directory:remoteDirectory,projectPython:UserDefaults.standard.bool(forKey:"terminalProjectPython"))
             term.startProcess(executable:"/usr/bin/ssh",args:["-tt","--",remote.host,command],environment:env.map { "\($0.key)=\($0.value)" },currentDirectory:FileManager.default.homeDirectoryForCurrentUser.path)
         } else {
+            if let directory = root?.url,let python = RunTasks.python(at:directory),UserDefaults.standard.bool(forKey:"terminalProjectPython") {
+                let prefix = python.deletingLastPathComponent().deletingLastPathComponent()
+                env["PATH"] = python.deletingLastPathComponent().path+":"+(env["PATH"] ?? "/usr/bin:/bin")
+                env[FileManager.default.fileExists(atPath:prefix.appendingPathComponent("conda-meta").path) ? "CONDA_PREFIX" : "VIRTUAL_ENV"] = prefix.path
+            }
             term.startProcess(executable:shell,args:["-l"],environment:env.map { "\($0.key)=\($0.value)" },currentDirectory:root?.url.path ?? FileManager.default.homeDirectoryForCurrentUser.path)
         }
         window?.makeFirstResponder(term)
     }
     private func configureTerminal(_ terminal: LocalProcessTerminalView) {
-        let editorFont = Theme.editorFont
-        terminal.font = editorFont.isFixedPitch ? editorFont : .monospacedSystemFont(ofSize:Theme.fontSize,weight:.regular)
+        terminal.font = Theme.terminalFont
         terminal.nativeBackgroundColor = Theme.canvas; terminal.nativeForegroundColor = Theme.foreground
         terminal.clipsToBounds = true; terminal.caretColor = Theme.accent; terminal.caretTextColor = Theme.canvas; terminal.caretViewTracksFocus = true
         let colors: [UInt32] = Theme.isDark

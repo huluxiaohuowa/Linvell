@@ -7,7 +7,7 @@ final class PreferencesSync {
     static let didApply = Notification.Name("Linvell.PreferencesApplied")
     struct Record: Codable { var value: String; var modified: TimeInterval }
     struct Snapshot: Codable { var version = 1; var settings: [String:Record] = [:] }
-    static let defaults: [String:String] = ["theme":"Linvell Dark","editorFontSize":String(Int(Theme.defaultFontSize)),"editorFontFamily":"SF Mono","vimEnabled":"false","lineNumbers":"true","relativeLineNumbers":"false","wordWrap":"true","showMinimap":"true","indentGuides":"true","tabWidth":"4","useSpaces":"true","autoSave":"false","restoreProjectTabs":"true","pinExplorerFolders":"true","followSystemTheme":"false"]
+    static let defaults: [String:String] = ["stickyHeaders":"true","bracketColors":"true","colorSwatches":"true","inlineHints":"true","terminalFontFamily":"SF Mono","terminalFontSize":"14","previewFontSize":"16","previewFontFamily":"System","theme":"Linvell Dark","editorFontSize":String(Int(Theme.defaultFontSize)),"editorFontFamily":"SF Mono","vimEnabled":"false","lineNumbers":"true","relativeLineNumbers":"false","wordWrap":"true","showMinimap":"true","indentGuides":"true","tabWidth":"4","useSpaces":"true","autoSave":"false","restoreProjectTabs":"true","pinExplorerFolders":"true","followSystemTheme":"false"]
     private var statusKey = "Local preferences"
     var status: String { L.text(statusKey) }
     private var records = Snapshot()
@@ -31,7 +31,7 @@ final class PreferencesSync {
     static func value(_ key: String) -> String {
         guard let object = UserDefaults.standard.object(forKey:key) else { return defaults[key] ?? "" }
         if let value = object as? String { return value }
-        if ["vimEnabled","lineNumbers","wordWrap","showMinimap","indentGuides","useSpaces","autoSave","relativeLineNumbers","restoreProjectTabs","pinExplorerFolders","followSystemTheme"].contains(key) { return UserDefaults.standard.bool(forKey:key) ? "true" : "false" }
+        if ["stickyHeaders","bracketColors","colorSwatches","inlineHints","vimEnabled","lineNumbers","wordWrap","showMinimap","indentGuides","useSpaces","autoSave","relativeLineNumbers","restoreProjectTabs","pinExplorerFolders","followSystemTheme"].contains(key) { return UserDefaults.standard.bool(forKey:key) ? "true" : "false" }
         return String(describing:object)
     }
     func changed() {
@@ -98,10 +98,10 @@ final class PreferencesSync {
     static func valid(_ key: String,_ value: String) -> Bool {
         switch key {
         case "theme": return Theme.Profile(rawValue:value) != nil
-        case "editorFontSize": return Double(value).map { (11...30).contains($0) } ?? false
-        case "editorFontFamily": return !value.isEmpty && value.utf8.count <= 128 && !value.unicodeScalars.contains(where:{ CharacterSet.controlCharacters.contains($0) })
+        case "previewFontSize","terminalFontSize","editorFontSize": return Double(value).map { (11...30).contains($0) } ?? false
+        case "terminalFontFamily","previewFontFamily","editorFontFamily": return !value.isEmpty && value.utf8.count <= 128 && !value.unicodeScalars.contains(where:{ CharacterSet.controlCharacters.contains($0) })
         case "tabWidth": return ["2","4","8"].contains(value)
-        case "vimEnabled","lineNumbers","wordWrap","showMinimap","indentGuides","useSpaces","autoSave","restoreProjectTabs","pinExplorerFolders","followSystemTheme": return value == "true" || value == "false"
+        case "stickyHeaders","bracketColors","colorSwatches","inlineHints","vimEnabled","lineNumbers","wordWrap","showMinimap","indentGuides","useSpaces","autoSave","restoreProjectTabs","pinExplorerFolders","followSystemTheme": return value == "true" || value == "false"
         default: return false
         }
     }
