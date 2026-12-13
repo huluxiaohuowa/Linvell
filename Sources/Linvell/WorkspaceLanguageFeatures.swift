@@ -87,13 +87,26 @@ extension WorkspaceController {
         }
     }
     @objc func formatDocument() {
+        if let doc = current,doc.remote == nil,let url = doc.buffer.url,let formatter = DocumentFormatter.resolve(url) {
+            let revision = doc.buffer.revision,source = doc.buffer.text
+            DispatchQueue.global(qos:.userInitiated).async { [weak self] in
+                let result = Result { try formatter.run(source,at:url) }
+                DispatchQueue.main.async {
+                    guard let self,self.current === doc,doc.buffer.revision == revision,doc.buffer.url == url else { return }
+                    switch result {
+                    case .success(let text): self.finishFormat(text,document:doc,tool:formatter.tool.lastPathComponent)
+                    case .failure: self.status.stringValue = L.format("Formatting failed with %@",formatter.tool.lastPathComponent)
+                    }
+                }
+            }
+            return
+        }
         let width = Int(PreferencesSync.value("tabWidth")) ?? 4
         languageRequest("textDocument/formatting",extra:["options":["tabSize":width,"insertSpaces":PreferencesSync.value("useSpaces") != "false"]]) { [weak self] value,snapshot in
             guard let self,let data = try? JSONSerialization.data(withJSONObject:value),let edits = try? JSONDecoder().decode([CodeTextEdit].self,from:data),let document = self.current,document.buffer.id == snapshot.id else { return }
             do {
                 let text = try CodeTextEdit.applying(edits,to:document.buffer.text)
-                guard text != document.buffer.text else { return }
-                self.applyLanguageText(text,document:document)
+                self.finishFormat(text,document:document,tool:"LSP")
             } catch { self.status.stringValue = error.localizedDescription }
         }
     }

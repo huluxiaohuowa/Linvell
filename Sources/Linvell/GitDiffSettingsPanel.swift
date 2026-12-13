@@ -12,7 +12,7 @@ final class GitDiffSettingsPanel: GitNativeSheet {
         fonts = EditorFonts.installedMonospace(selected:selected)
         super.init(title:"Diff Appearance",owner:owner,width:800)
         layout.addItems(withTitles:[L.text("Auto"),L.text("Unified"),L.text("Side by Side")])
-        layout.selectItem(at:UserDefaults.standard.object(forKey:"git.diffMode") as? Int ?? 1)
+        layout.selectItem(at:UserDefaults.standard.object(forKey:"git.diffMode") as? Int ?? 0)
         wrap.state = UserDefaults.standard.bool(forKey:"git.wrapDiff") ? .on : .off
         font.addItems(withTitles:fonts.map(\.title)); font.selectItem(at:fonts.firstIndex { $0.value == selected || EditorFonts.resolve($0.value,size:14)?.fontName == EditorFonts.resolve(selected,size:14)?.fontName } ?? 0)
         size.stringValue = String(Int(Theme.fontSize))

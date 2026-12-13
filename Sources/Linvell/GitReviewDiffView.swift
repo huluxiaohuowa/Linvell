@@ -17,9 +17,9 @@ final class GitReviewDiffView: NSView {
     var continuous = false { didSet { scroll.continuous = continuous; scroll.hasVerticalScroller = !continuous; split.continuous = continuous; measure() } }
     private(set) var measuredHeight: CGFloat = 70
     var onHeightChange: (() -> Void)?
-    var apply: ((GitHunk?) -> Void)? { didSet { editor.apply = apply; indexActions.isHidden = apply == nil } }
+    var apply: ((GitHunk?) -> Void)? { didSet { split.apply = apply; editor.apply = apply; indexActions.isHidden = apply == nil } }
     var unstaging = false { didSet {
-        editor.unstaging = unstaging
+        split.unstaging = unstaging; editor.unstaging = unstaging
         for (index,view) in indexActions.arrangedSubviews.enumerated() {
             guard let button = view as? NSButton else { continue }
             button.title = (unstaging ? "− " : "+ ")+L.text(["Selected Lines","Hunk","File"][index])
@@ -66,7 +66,7 @@ final class GitReviewDiffView: NSView {
         render(GitDiffRendering.styled(patch,path:path))
     }
     private func preferencesChanged() {
-        let selected = UserDefaults.standard.object(forKey:"git.diffMode") as? Int ?? 1
+        let selected = UserDefaults.standard.object(forKey:"git.diffMode") as? Int ?? 0
         let wrapped = UserDefaults.standard.bool(forKey:"git.wrapDiff")
         let styleChanged = editor.font != Theme.editorFont
         mode.selectedSegment = selected; wrap.state = wrapped ? .on : .off

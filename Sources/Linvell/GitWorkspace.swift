@@ -213,7 +213,7 @@ final class GitWorkspace: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
         unifiedPreview = preview
         Theme.pin(preview,in:diffHost); Theme.pin(splitDiff,in:diffHost)
         splitDiff.isHidden = true
-        diffMode.selectedSegment = UserDefaults.standard.object(forKey:"git.diffMode") as? Int ?? 1
+        diffMode.selectedSegment = UserDefaults.standard.object(forKey:"git.diffMode") as? Int ?? 0
         diffMode.target = self; diffMode.action = #selector(changeDiffMode)
         diffHost.postsFrameChangedNotifications = true
         NotificationCenter.default.addObserver(self,selector:#selector(updateDiffMode),name:NSView.frameDidChangeNotification,object:diffHost)
@@ -267,7 +267,7 @@ final class GitWorkspace: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
             self.sidebarScope.setEnabled(self.worktreesEnabled,forSegment:1)
             self.manageWorktreesControl?.isHidden = !self.worktreesEnabled
             if !self.worktreesEnabled { self.sidebarScope.selectedSegment = 0 }
-            let mode = UserDefaults.standard.object(forKey:"git.diffMode") as? Int ?? 1
+            let mode = UserDefaults.standard.object(forKey:"git.diffMode") as? Int ?? 0
             let rerender = self.diff.font != Theme.editorFont
             self.diffMode.selectedSegment = mode
             self.updateDiffMode(); self.commitControls.isHidden = self.mode.selectedSegment != 0 || UserDefaults.standard.object(forKey:"git.showCommitMessageArea") as? Bool == false
@@ -711,6 +711,8 @@ final class GitWorkspace: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
         }
     }
     @objc func selectionChanged() {
+        splitDiff.setSides(staged:nil)
+        splitDiff.apply = nil; diff.apply = nil; splitDiff.rail.restore = nil; splitDiff.moveFile = nil
         reviewChange = nil; hunks = []; hunkControls.isHidden = true
         let request = UUID(); generation = request
         updateActionAvailability()
@@ -784,6 +786,34 @@ final class GitWorkspace: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
                     self.perform(staged ? "Unstaging…" : "Staging…",onSuccess:{ [weak self] in self?.markLanding([change.path],staged:!staged) }) {
                         if let patch { try repo.applyHunk(patch,unstage:false) }
                         else if staged { try repo.unstage(change) } else { try repo.stage(change) }
+                    }
+                }
+                self.splitDiff.apply = self.diff.apply; self.splitDiff.unstaging = staged
+                if !history {
+                    self.splitDiff.setSides(staged:staged)
+                    self.splitDiff.moveFile = { [weak self] step in
+                        guard let self else { return }
+                        let rows = self.fileRows.indices.filter { self.fileRows[$0] != nil }
+                        guard let i = rows.firstIndex(of:self.table.selectedRow) else { return }
+                        let row = rows[(i+step+rows.count)%rows.count]
+                        self.table.selectRowIndexes(IndexSet(integer:row),byExtendingSelection:false)
+                        self.table.scrollRowToVisible(row)
+                    }
+                }
+                if !staged,let change,change.worktree == "M",change.originalPath == nil,repo.remote == nil,
+                   !self.hunks.isEmpty,!text.contains("\nold mode "),!text.contains("\r") {
+                    self.splitDiff.rail.restore = { [weak self] range in
+                        guard let self,self.generation == request else { return }
+                        let alert = NSAlert(); alert.messageText = L.text("Restore this change from the index?")
+                        alert.informativeText = change.path
+                        alert.addButton(withTitle:L.text("Cancel")); alert.addButton(withTitle:L.text("Restore"))
+                        guard alert.runModal() == .alertSecondButtonReturn,self.generation == request else { return }
+                        let url = repo.root.appendingPathComponent(change.path).resolvingSymlinksInPath()
+                        let docs = NSApp.windows.compactMap { $0.windowController as? WorkspaceController }.flatMap { $0.documents }
+                        if docs.contains(where:{ $0.buffer.isModified && $0.fileURL?.resolvingSymlinksInPath() == url }) {
+                            let warning = NSAlert(); warning.messageText = L.text("Save unsaved edits before restoring."); warning.runModal(); return
+                        }
+                        self.perform("Restoring…") { try repo.restoreBlock(change,patch:text,range:range) }
                     }
                 }
                 self.diff.unstaging = staged

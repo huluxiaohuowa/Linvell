@@ -17,6 +17,16 @@ final class GitLineSelectionTests: XCTestCase {
         let edited = "one\n二 changed\nthree\n四 changed\nfive\n"
         try edited.write(to:file,atomically:true,encoding:.utf8)
         var patch = try repo.diff(XCTUnwrap(repo.changes().first),staged:false)
+        let change = try XCTUnwrap(repo.changes().first)
+        let ranges = ["-two\n+二 changed","-four\n+四 changed"].map { (patch as NSString).range(of:$0) }
+        try repo.applyHunk(GitHunk.selection(in:patch,ranges:ranges,unstage:false),unstage:false)
+        XCTAssertEqual(try repo.run(["show",":a.txt"]),edited)
+        try repo.unstage(change)
+        try repo.restoreBlock(change,patch:patch,range:ranges[0])
+        XCTAssertEqual(try String(contentsOf:file,encoding:.utf8),"one\ntwo\nthree\n四 changed\nfive\n")
+        XCTAssertThrowsError(try repo.restoreBlock(change,patch:patch,range:ranges[1]))
+        XCTAssertEqual(try repo.run(["show",":a.txt"]),original)
+        try edited.write(to:file,atomically:true,encoding:.utf8)
         let range = (patch as NSString).range(of:"-two\n+二 changed")
         try repo.applyHunk(GitHunk.selection(in:patch,range:range,unstage:false),unstage:false)
         XCTAssertEqual(try repo.run(["show",":a.txt"]),"one\n二 changed\nthree\nfour\nfive\n")

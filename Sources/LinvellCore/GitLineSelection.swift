@@ -4,8 +4,16 @@ extension GitHunk {
     /// Builds a patch against the current index. Unselected edits become context or disappear.
     /// The source range uses UTF-16 offsets, matching NSTextView and the split diff source map.
     public static func selection(in patch: String,range: NSRange,unstage: Bool) throws -> GitHunk {
+        try selection(in:patch,ranges:[range],unstage:unstage)
+    }
+
+    public static func selection(in patch: String,ranges: [NSRange],unstage: Bool) throws -> GitHunk {
         let source = patch as NSString
-        guard range.location != NSNotFound,NSMaxRange(range) <= source.length else { throw GitError.invalidPath }
+        var selection = IndexSet()
+        for range in ranges {
+            guard range.location >= 0,range.location <= source.length,range.length >= 0,range.length <= source.length-range.location else { throw GitError.invalidPath }
+            selection.insert(integersIn:range.location..<(range.location+max(1,range.length)))
+        }
         var lines: [(String,NSRange)] = []
         source.enumerateSubstrings(in:NSRange(location:0,length:source.length),options:.byLines) { value,_,enclosing,_ in
             lines.append((value ?? "",enclosing))
@@ -53,7 +61,7 @@ extension GitHunk {
                 if line.hasPrefix("\\") { if lastEmitted { body.append(line) }; continue }
                 guard let prefix = line.first,[" ","+","-"].contains(prefix) else { continue }
                 let kind: Character = unstage ? (prefix == "+" ? "-" : prefix == "-" ? "+" : " ") : prefix
-                let selected = range.length == 0 ? NSLocationInRange(range.location,lineRange) : NSIntersectionRange(range,lineRange).length > 0
+                let selected = selection.intersects(integersIn:lineRange.location..<NSMaxRange(lineRange))
                 lastEmitted = false
                 if kind == " " || (kind == "-" && !selected) {
                     body.append(" "+line.dropFirst()); lastEmitted = true; oldCount += 1; newCount += 1
@@ -80,5 +88,15 @@ extension GitHunk {
         if !header.contains("--- /dev/null") { header.removeAll { $0.hasPrefix("new file mode ") } }
         if !header.contains("+++ /dev/null") { header.removeAll { $0.hasPrefix("deleted file mode ") } }
         return GitHunk(header:output[0],patch:(header+output).joined(separator:"\n")+"\n")
+    }
+}
+
+extension GitRepository {
+    public func restoreBlock(_ change: GitChange,patch: String,range: NSRange) throws {
+        guard remote == nil,change.worktree == "M",!change.conflicted,change.originalPath == nil,
+              !patch.contains("\nold mode "),!patch.contains("\r"),
+              try diff(change,staged:false).utf8.elementsEqual(patch.utf8) else { throw GitError.invalidPath }
+        let reverse = try GitHunk.selection(in:patch,range:range,unstage:true)
+        _ = try run(["apply","--whitespace=nowarn","-"],input:Data(reverse.patch.utf8))
     }
 }

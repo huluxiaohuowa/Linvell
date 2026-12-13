@@ -1147,7 +1147,7 @@ final class WorkspaceController: NSWindowController, NSWindowDelegate, NSOutline
 
     @objc func find() {
         if let git = gitWorkspaceView,editors.arrangedSubviews.first === git { git.focusHistorySearch() }
-        else { activePane?.textView.performFindPanelAction(menuItem(tag:Int(NSFindPanelAction.showFindPanel.rawValue))) }
+        else { activePane?.finder.show() }
     }
     private func menuItem(tag: Int) -> NSMenuItem { let item = NSMenuItem(); item.tag = tag; return item }
     @objc func selectNextOccurrence() {
@@ -1246,7 +1246,7 @@ final class WorkspaceController: NSWindowController, NSWindowDelegate, NSOutline
         if let search = sidebar.subviews.first(where:{ $0 is ToolSidebar }) as? ToolSidebar { window?.makeFirstResponder(search.query) }
     }
     @objc func documentSymbols() { showSymbols() }
-    @objc func replaceInFile() { activePane?.textView.performFindPanelAction(menuItem(tag:Int(NSTextFinder.Action.showReplaceInterface.rawValue))) }
+    @objc func replaceInFile() { activePane?.finder.close(); activePane?.textView.performFindPanelAction(menuItem(tag:Int(NSTextFinder.Action.showReplaceInterface.rawValue))) }
     @objc func showExplorer() { if sidebarKind != "files" || sidebar.isHidden { showSidebar("files") } }
 
     func indexProjectFiles(_ project: FileNode) {

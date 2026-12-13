@@ -79,7 +79,7 @@ extension EditorPane {
     var folding: FoldingLayoutManager { textView.layoutManager as! FoldingLayoutManager }
     @objc func sourceAnalysisChanged(_ notification: Notification) {
         guard notification.object as? OpenDocument === document else { return }
-        refreshSticky(); paintSyntax(reset:true); highlightBrackets(); gutter.needsDisplay = true; minimap.invalidateCodeMap()
+        trackScope(rebuild:true); refreshSticky(); paintSyntax(reset:true); highlightBrackets(); gutter.needsDisplay = true; minimap.invalidateCodeMap()
     }
     func paintSyntax(reset: Bool = false) {
         guard !textView.hasMarkedText(),let container = textView.textContainer,let manager = textView.layoutManager else { return }

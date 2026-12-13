@@ -6,10 +6,21 @@ final class EditorMinimap: NSView {
     weak var pane: EditorPane?
     private var codeMap: NSImage?
     private struct Row: Hashable {
+        let palette: [UInt32],scale: CGFloat
         let text: String
         let colors: [SourceTokenKind?]
     }
-    private var rows: [Row:NSImage] = [:]
+    private static let rows: NSCache<WrappedRow,NSImage> = {
+        let cache = NSCache<WrappedRow,NSImage>()
+        cache.countLimit = 3072
+        return cache
+    }()
+    private final class WrappedRow: NSObject {
+        let value: Row
+        init(_ row: Row) { value = row }
+        override var hash: Int { value.hashValue }
+        override func isEqual(_ object: Any?) -> Bool { (object as? WrappedRow)?.value == value }
+    }
     private var palette: [UInt32] = []
     private var changedLines: [Int] = []
     private var searchLines: [Int] = []
@@ -30,7 +41,7 @@ final class EditorMinimap: NSView {
             codeMap = nil
         }
         if palette != Theme.palette || codeMapScale != scale {
-            rows.removeAll(); palette = Theme.palette; codeMap = nil
+            palette = Theme.palette; codeMap = nil
         }
         if codeMap == nil {
             let image = NSImage(size:bounds.size)
@@ -88,9 +99,10 @@ final class EditorMinimap: NSView {
                 while tokenIndex < tokens.count,NSMaxRange(tokens[tokenIndex].range) <= offset { tokenIndex += 1 }
                 colors.append(tokenIndex < tokens.count && tokens[tokenIndex].range.location <= offset ? tokens[tokenIndex].kind : nil)
             }
-            let row = Row(text:text.substring(with:NSRange(location:start,length:end-start)),colors:colors)
+            let row = Row(palette:palette,scale:window?.backingScaleFactor ?? 1,text:text.substring(with:NSRange(location:start,length:end-start)),colors:colors)
             let image: NSImage
-            if let cached = rows[row] { image = cached }
+            let key = WrappedRow(row)
+            if let cached = Self.rows.object(forKey:key) { image = cached }
             else {
                 let value = NSMutableAttributedString(string:row.text,attributes:[.font:NSFont.monospacedSystemFont(ofSize:1.6,weight:.medium),.foregroundColor:Theme.secondary])
                 for (i,color) in colors.enumerated() {
@@ -98,8 +110,7 @@ final class EditorMinimap: NSView {
                 }
                 image = NSImage(size:NSSize(width:68,height:2))
                 image.lockFocusFlipped(true); value.draw(at:NSPoint(x:4,y:0)); image.unlockFocus()
-                if rows.count >= max(1024,slots*3) { rows.removeAll(keepingCapacity:true) }
-                rows[row] = image
+                Self.rows.setObject(image,forKey:key)
             }
             image.draw(in:NSRect(x:0,y:y,width:68,height:2),from:.zero,operation:.sourceOver,fraction:0.85,respectFlipped:true,hints:nil)
         }
@@ -115,7 +126,7 @@ final class EditorMinimap: NSView {
             let source = text as NSString
             var offset = 0,locations = [Int]()
             while offset < source.length,locations.count < 1000 {
-                let match = source.range(of:query,options:.literal,range:NSRange(location:offset,length:source.length-offset))
+                let match = source.range(of:query,options:.caseInsensitive,range:NSRange(location:offset,length:source.length-offset))
                 if match.location == NSNotFound { break }
                 locations.append(match.location); offset = NSMaxRange(match)
             }

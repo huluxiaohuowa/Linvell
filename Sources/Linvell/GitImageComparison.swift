@@ -56,7 +56,7 @@ final class GitImageComparison: NSView {
         Theme.pin(Theme.stack([bar,panes],orientation:.vertical,spacing:6),in:self)
         preferencesObserver = NotificationCenter.default.addObserver(forName:UserDefaults.didChangeNotification,object:nil,queue:.main) { [weak self] _ in
             guard let self else { return }
-            self.layoutMode.selectedSegment = UserDefaults.standard.object(forKey:"git.diffMode") as? Int ?? 1
+            self.layoutMode.selectedSegment = UserDefaults.standard.object(forKey:"git.diffMode") as? Int ?? 0
             self.updateLayout()
         }
         updateLayout()

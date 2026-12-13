@@ -106,6 +106,7 @@ final class EditorTextView: NSTextView {
     var hoverOffset: Int?
     var hoverWork: DispatchWorkItem?
     var codeTracking: NSTrackingArea?
+    weak var finder: EditorFind?
     var document: OpenDocument?
     var indentation: EditorIndentation { document?.detectedIndentation ?? .preference }
     var vimEnabled = false
@@ -242,6 +243,7 @@ final class EditorTextView: NSTextView {
     override func selectAll(_ sender: Any?) { clearExtraSelections(); super.selectAll(sender) }
     override func drawBackground(in rect: NSRect) {
         super.drawBackground(in:rect)
+        finder?.drawMatches(rect,in:self)
         guard PreferencesSync.value("indentGuides") == "true",let document,
               let manager = layoutManager,let container = textContainer else { return }
         let origin = textContainerOrigin
@@ -482,6 +484,11 @@ final class EditorPane: NSView, NSTextViewDelegate {
     private var hintUpdate: DispatchWorkItem?
     private var lastHintRow = 0
     private var followingPreviewScroll = false
+    let finder = EditorFind()
+    let scopeList = NSPopUpButton()
+    var formatMarks = IndexSet()
+    let feedback = NSTextField(labelWithString:"")
+    var feedbackTimer: DispatchWorkItem?
     let minimap = EditorMinimap()
     let sticky = NSButton()
     let backdrop = EditorBackdrop()
@@ -535,6 +542,20 @@ final class EditorPane: NSView, NSTextViewDelegate {
         NSLayoutConstraint.activate([sticky.topAnchor.constraint(equalTo:scroll.topAnchor),
             sticky.leadingAnchor.constraint(equalTo:scroll.leadingAnchor),sticky.trailingAnchor.constraint(equalTo:scroll.trailingAnchor),
             sticky.heightAnchor.constraint(equalToConstant:26)])
+        scopeList.isHidden = true; scopeList.target = self; scopeList.action = #selector(chooseScope)
+        scopeList.controlSize = .small; scopeList.lineBreakMode = .byTruncatingTail
+        feedback.isHidden = true; feedback.drawsBackground = true
+        finder.pane = self; textView.finder = finder
+        NotificationCenter.default.addObserver(self,selector:#selector(storageEdited),name:NSTextStorage.didProcessEditingNotification,object:document.storage)
+        for view in [scopeList,feedback,finder] as [NSView] { view.translatesAutoresizingMaskIntoConstraints = false; addSubview(view) }
+        NSLayoutConstraint.activate([
+            finder.trailingAnchor.constraint(equalTo:scroll.trailingAnchor,constant:-12),
+            finder.topAnchor.constraint(equalTo:scroll.topAnchor,constant:8),
+            scopeList.trailingAnchor.constraint(equalTo:scroll.trailingAnchor,constant:-12),
+            scopeList.bottomAnchor.constraint(equalTo:scroll.bottomAnchor,constant:-15),
+            scopeList.widthAnchor.constraint(equalToConstant:235),
+            feedback.centerXAnchor.constraint(equalTo:scroll.centerXAnchor),
+            feedback.bottomAnchor.constraint(equalTo:scroll.bottomAnchor,constant:-46)])
         textView.statusChanged = { [weak self] in self?.onChange?() }
         NotificationCenter.default.addObserver(self, selector:#selector(scrolled),name:NSView.boundsDidChangeNotification,object:scroll.contentView)
         scroll.contentView.postsBoundsChangedNotifications = true
@@ -599,6 +620,10 @@ final class EditorPane: NSView, NSTextViewDelegate {
         }
         return true
     }
+    @objc private func storageEdited() {
+        guard document.storage.editedMask.contains(.editedCharacters) else { return }
+        finder.refresh(jump:false); formatMarks.removeAll(); feedback.isHidden = true
+    }
     func textDidChange(_ notification: Notification) {
         gutter.updateWidth()
         guard !highlighting else { return }
@@ -612,7 +637,7 @@ final class EditorPane: NSView, NSTextViewDelegate {
         let work = DispatchWorkItem { [weak self] in self?.highlight() }
         highlightWork = work; DispatchQueue.main.asyncAfter(deadline:.now()+0.15,execute:work)
     }
-    func textViewDidChangeSelection(_ notification: Notification) { revealSelection(); textView.needsDisplay = true; textView.synchronizeNativeSelection(); highlightBrackets(); gutter.needsDisplay = true; onFocus?(); onChange?() }
+    func textViewDidChangeSelection(_ notification: Notification) { trackScope(); revealSelection(); textView.needsDisplay = true; textView.synchronizeNativeSelection(); highlightBrackets(); gutter.needsDisplay = true; onFocus?(); onChange?() }
     func textDidBeginEditing(_ notification: Notification) { onFocus?() }
     func updateFont() {
         textView.font = Theme.editorFont
@@ -717,6 +742,9 @@ final class LineNumbers: NSView {
             let point = convert(NSPoint(x:0,y:fragment.minY+origin.y),from:editor)
             let y = point.y+max(0,(fragment.height-15)/2)
             guard y+18 > bounds.minY,y < bounds.maxY else { return }
+            if pane.formatMarks.contains(row) {
+                NSColor.systemBlue.setFill(); NSRect(x:bounds.maxX-3,y:point.y,width:2,height:fragment.height).fill()
+            }
             if let fold = pane.document.syntax.analysis.fold(atLine:row) {
                 foldHits.append((CGRect(x:0,y:y,width:15,height:18),row))
                 let mark = (pane.folding.hides(fold.range.location) ? "▸" : "▾") as NSString

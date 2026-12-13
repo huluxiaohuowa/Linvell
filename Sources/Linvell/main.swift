@@ -352,6 +352,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         item(view,"Select Previous Tab",#selector(WorkspaceController.selectPreviousTab),"[",[.command,.shift],route:true)
         view.items.last?.isHidden = true; view.items.last?.allowsKeyEquivalentWhenHidden = true
         item(view,"Filter Files",#selector(WorkspaceController.focusFileFilter),"j",[.command,.option],route:true)
+        item(view,"Document Outline",#selector(WorkspaceController.toggleScopeList),route:true)
         item(view,"Go to Symbol…",#selector(WorkspaceController.documentSymbols),"o",[.command,.shift],route:true)
         item(view,"Toggle Preview",#selector(WorkspaceController.toggleMarkdownPreview),"v",[.command,.shift],route:true)
         item(view,"Problems",#selector(WorkspaceController.showProblems),"m",[.command,.shift],route:true)

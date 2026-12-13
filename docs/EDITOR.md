@@ -51,3 +51,13 @@ Content-Type: application/json
 
 {"message":"hello"}
 ```
+
+## Reviewing and editing / 审阅和编辑
+
+Choose **Source Control → Side by Side**. Auto uses split review when space permits. Up and down arrows cycle through blocks, left and right switch files. Check blocks in the center and use Stage Checked or Unstage Checked. The double arrow restores one local modification from the index after confirmation. It is unavailable for conflicts, renames, mode changes and CRLF patches. Save open edits first.
+
+Press ⌘F to search without case sensitivity (up to 50,000 matches), Return or Shift-Return to navigate, and Escape to close. ⌥⌘F opens native replace. Toggle **View → Document Outline** to jump between scopes. **Edit → Format Document** checks available local tools by extension (Ruff before Black for Python), falling back to language services for remote files and missing tools. Formatting can be undone.
+
+在「源代码管理」选择「并排视图」，或用「自动」在宽度足够时并排显示。上下箭头切换改动，左右箭头切换文件。勾选中间方框可批量暂存或取消暂存。双箭头在确认后用暂存区内容还原一处本地修改。请先保存编辑。冲突、重命名、文件模式变化和 CRLF 补丁不提供此操作。
+
+⌘F 忽略大小写查找，最多列出 5 万项。回车和 Shift 回车切换匹配，Esc 关闭，⌥⌘F 打开原生替换。「视图 → 文档大纲」可在区段间跳转。「编辑 → 格式化文档」按扩展名调用本机工具，Python 优先用 Ruff，其次用 Black。远程文件或缺少对应工具时沿用语言服务。格式化可撤销。
