@@ -232,6 +232,7 @@
 "Local" = "Local";
 "Run & Preview" = "Run & Preview";
 "Stop the running task?" = "Stop the running task?";
+"Current Script" = "Current Script";
 "Custom command" = "Custom command";
 "Running" = "Running";
 "Exited with status %d" = "Exited with status %d";

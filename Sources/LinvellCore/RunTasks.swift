@@ -6,6 +6,21 @@ public struct RunTask: Codable {
     public init(label: String,command: String) { self.label = label; self.command = command }
 }
 public enum RunTasks {
+    public static func scriptCommand(path: String) -> String? {
+        guard path.hasPrefix("/") || path.hasPrefix("~/"),
+              path.rangeOfCharacter(from:.controlCharacters) == nil else { return nil }
+        let interpreter: String
+        switch (path as NSString).pathExtension.lowercased() {
+        case "py": interpreter = "python3"
+        case "sh": interpreter = "sh"
+        case "bash": interpreter = "bash"
+        case "zsh": interpreter = "zsh"
+        case "fish": interpreter = "fish"
+        default: return nil
+        }
+        return interpreter+" "+directoryExpression(path)
+    }
+
     public static func discover(at root: URL) -> [RunTask] {
         var tasks: [RunTask] = []
         if let data = try? Data(contentsOf:root.appendingPathComponent("package.json")),let object = try? JSONSerialization.jsonObject(with:data) as? [String:Any],let scripts = object["scripts"] as? [String:String] {

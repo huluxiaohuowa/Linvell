@@ -514,6 +514,14 @@ final class WorkspaceController: NSWindowController, NSWindowDelegate, NSOutline
             guard existing.mayClose() else { return }; existing.terminate(); runWorkspaceView = nil
         }
         if runWorkspaceView == nil { runWorkspaceView = RunWorkspace(directory:directory,remote:remoteConnection) }
+        if editors.arrangedSubviews.first !== runWorkspaceView {
+            var script: String?
+            if let current,!current.buffer.isModified,!current.externalChange,
+               current.remote?.connection.host == remoteConnection?.host {
+                script = current.remote?.path ?? current.buffer.url?.path
+            }
+            runWorkspaceView?.setCurrentScript(script)
+        }
         preserveEditorPosition()
         current = nil; activePane = nil; panes = []; markdownView = nil
         editors.arrangedSubviews.forEach { $0.removeFromSuperview() }

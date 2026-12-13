@@ -12,7 +12,7 @@ final class RunWorkspace: NSView, LocalProcessTerminalViewDelegate {
     let preview: WKWebView
     let status = Theme.label("",size:12,color:Theme.secondary)
     var terminal: LocalProcessTerminalView?
-    var tasks: [RunTask] = []
+    private var scriptCommand: String?
     var forward: Process?
     var forwardLog: FileHandle?
     var forwardLogURL: URL?
@@ -33,6 +33,7 @@ final class RunWorkspace: NSView, LocalProcessTerminalViewDelegate {
         status.stringValue = (remote.map { "SSH · "+$0.host } ?? L.text("Local"))+" · "+directory
         let panes = ResizablePanes(); panes.addArrangedSubview(output); panes.addArrangedSubview(preview)
         Theme.pin(Theme.stack([Theme.label("Run & Preview",size:24,weight:.semibold),status,Theme.stack([presets,command,run,stop],spacing:10),Theme.stack([url,show,reload],spacing:10),panes],orientation:.vertical,spacing:14),in:self,inset:20)
+        presets.addItem(withTitle:L.text("Custom command"))
         loadTasks()
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -49,13 +50,34 @@ final class RunWorkspace: NSView, LocalProcessTerminalViewDelegate {
         DispatchQueue.global(qos:.userInitiated).async { [weak self] in
             let tasks = remote.flatMap { try? $0.request("tasks",path:directory).tasks } ?? (remote == nil ? RunTasks.discover(at:URL(fileURLWithPath:directory)) : [])
             DispatchQueue.main.async {
-                guard let self else { return }; self.tasks = tasks; self.presets.removeAllItems()
-                self.presets.addItem(withTitle:L.text("Custom command")); self.presets.addItems(withTitles:tasks.map(\.label))
+                guard let self else { return }
+                for task in tasks {
+                    let item = NSMenuItem(title:task.label,action:nil,keyEquivalent:"")
+                    item.representedObject = task.command
+                    self.presets.menu?.addItem(item)
+                }
             }
         }
     }
+    func setCurrentScript(_ path: String?) {
+        let previous = scriptCommand
+        let selectedScript = previous != nil && presets.indexOfSelectedItem == 1
+        if selectedScript { presets.selectItem(at:0) }
+        if previous != nil { presets.removeItem(at:1) }
+        scriptCommand = path.flatMap(RunTasks.scriptCommand)
+        let replace = command.stringValue.isEmpty || (selectedScript && command.stringValue == previous)
+        if let scriptCommand {
+            let item = NSMenuItem(title:L.text("Current Script"),action:nil,keyEquivalent:"")
+            item.representedObject = scriptCommand
+            presets.menu?.insertItem(item,at:1)
+            if replace { command.stringValue = scriptCommand; presets.selectItem(at:1) }
+        } else if replace {
+            command.stringValue = ""
+            presets.selectItem(at:0)
+        }
+    }
     @objc private func selectTask() {
-        if presets.indexOfSelectedItem > 0 { command.stringValue = tasks[presets.indexOfSelectedItem-1].command }
+        if let value = presets.selectedItem?.representedObject as? String { command.stringValue = value }
     }
     @objc func run() {
         guard !running,!command.stringValue.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else { return }

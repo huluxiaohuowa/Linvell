@@ -56,6 +56,12 @@ Linvell 0.2.3 and later include [native plugin installation and management](docs
 
 Linvell 0.2.0 includes the P1–P5 plugin APIs: an independent Swift process SDK, document events, commands/menus/shortcuts, versioned edits, layered configuration/state, native views and resources, LSP/task/DAP programs, logs and SSH workspace execution. Start with [the bilingual plugin guide](https://linvell.fuluwa.top/plugins.html), [`Examples/HelloPlugin`](Examples/HelloPlugin) or [`Examples/ToolPlugin`](Examples/ToolPlugin). Code plugins have the user account’s OS access; manifest permissions gate editor APIs, not a security sandbox. See [P4/P5 verification and limits](docs/verification/plugins-p4-p5.md). The standalone SDK is `Sources/LinvellPluginKit`; Linux builds produce plugin programs, while Linvell remains a macOS app.
 
+## Run the current script / 运行当前脚本
+
+Save the file and press **⇧⌘B** to open **Run & Preview**. Linvell suggests `python3` for `.py`, and `sh`, `bash`, `zsh` or `fish` for the matching script extension. If a custom command is already present, select **Current Script** in the task menu. Check the interpreter and arguments, then click **Run**. SSH workspaces run the command on the remote host. The interpreter must be available there.
+
+保存文件后按 **⇧⌘B** 打开「运行与预览」。Linvell 为 `.py` 文件填入 `python3`，为 `.sh`、`.bash`、`.zsh` 和 `.fish` 文件填入对应解释器。若已有自定义命令，可在任务菜单选择「当前脚本」。检查解释器和参数后点击「运行」。SSH 工作区会在远程主机执行命令，需确保远端已安装相应解释器。
+
 ## Task workspaces and agent review
 
 Create an isolated task branch/worktree from **Project → New Task Workspace…**. Each task opens its own native window with files, terminals and agents in the task directory. Add review comments to selected code or working/staged diffs, then preview and paste the collected feedback into a chosen agent as an unsubmitted draft. See [task and review usage](docs/AGENT_CLI.md#task-workspaces-and-review-comments--任务工作区与审查批注0211).

@@ -102,10 +102,10 @@ public struct SSHRemote {
         // Quoted segments reconstruct the same argument in POSIX shells and fish.
         // fish interprets backslashes inside single quotes differently from POSIX.
         var result = "'"
-        for character in value {
+        for character in value.unicodeScalars {
             if character == "'" { result += "'\"'\"'" }
             else if character == "\\" { result += "'\"\\\\\"'" }
-            else { result.append(character) }
+            else { result.unicodeScalars.append(character) }
         }
         return result+"'"
     }

@@ -234,6 +234,7 @@
 "Local" = "本地";
 "Run & Preview" = "运行与预览";
 "Stop the running task?" = "停止正在运行的任务？";
+"Current Script" = "当前脚本";
 "Custom command" = "自定义命令";
 "Running" = "运行中";
 "Exited with status %d" = "已退出，状态码 %d";

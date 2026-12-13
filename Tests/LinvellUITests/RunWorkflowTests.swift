@@ -37,6 +37,24 @@ final class RunWorkflowTests: XCTestCase {
         XCTAssertTrue(stopped.succeeded,"The remote service must stop, not just its SSH client.")
         panel.shutdown(); XCTAssertNil(panel.forward)
     }
+    func testScriptPresetFollowsDocumentWithoutRunningOrReplacingEdits() {
+        _ = NSApplication.shared
+        let panel = RunWorkspace(directory:FileManager.default.temporaryDirectory.path,remote:nil)
+        defer { panel.shutdown() }
+        panel.setCurrentScript("/one.py")
+        XCTAssertEqual(panel.command.stringValue,"python3 '/one.py'")
+        panel.setCurrentScript("/two.sh")
+        XCTAssertEqual(panel.command.stringValue,"sh '/two.sh'")
+        panel.setCurrentScript(nil)
+        XCTAssertEqual(panel.command.stringValue,"")
+        panel.command.stringValue = "echo custom"
+        panel.setCurrentScript("/three.py")
+        XCTAssertEqual(panel.command.stringValue,"echo custom")
+        panel.presets.selectItem(at:1)
+        panel.presets.sendAction(panel.presets.action,to:panel.presets.target)
+        XCTAssertEqual(panel.command.stringValue,"python3 '/three.py'")
+        XCTAssertNil(panel.terminal)
+    }
     func testLocalRunAndStop() throws {
         _ = NSApplication.shared
         let panel = RunWorkspace(directory:FileManager.default.temporaryDirectory.path,remote:nil)
