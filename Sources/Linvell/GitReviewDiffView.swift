@@ -10,7 +10,7 @@ final class GitReviewDiffView: NSView {
     private let host = NSView()
     private let indexActions = NSStackView()
     private let controlsBar = NSStackView()
-    var showsControls = true { didSet { controlsBar.isHidden = !showsControls; measure() } }
+    var showsControls = true { didSet { split.showsControls = showsControls; controlsBar.isHidden = !showsControls; measure() } }
     private var defaultsObserver: NSObjectProtocol?
     private var measuring = false
     private var patch = "",path: String?

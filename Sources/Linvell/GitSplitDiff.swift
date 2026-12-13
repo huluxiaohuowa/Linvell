@@ -30,16 +30,19 @@ final class GitSplitDiff: NSView {
     private let summary = Theme.label("",size:11,color:Theme.secondary)
     private let applyButton = NSButton()
     private let previousFile = NSButton(),nextFile = NSButton()
+    private let previousBlock = NSButton(),nextBlock = NSButton()
+    var showsControls = true { didSet { updateActions() } }
     private var currentBlock = 0
     var moveFile: ((Int)->Void)? { didSet { updateActions() } }
     var apply: ((GitHunk?)->Void)? { didSet { updateActions() } }
     var unstaging = false { didSet { updateActions() } }
     private func updateActions() {
-        previousFile.isHidden = moveFile == nil; nextFile.isHidden = moveFile == nil
+        previousFile.isHidden = !showsControls || moveFile == nil; nextFile.isHidden = previousFile.isHidden
+        previousBlock.isHidden = !showsControls; nextBlock.isHidden = !showsControls
         rail.toggle = nil
-        if apply != nil { rail.toggle = { [weak self] in self?.updateActions() } }
+        if showsControls,apply != nil { rail.toggle = { [weak self] in self?.updateActions() } }
         rail.needsDisplay = true
-        applyButton.isHidden = apply == nil || rail.checked.isEmpty
+        applyButton.isHidden = !showsControls || apply == nil || rail.checked.isEmpty
         applyButton.title = L.text(unstaging ? "Unstage Checked" : "Stage Checked")+" (\(rail.checked.count))"
     }
     @objc private func applyChecked() {
@@ -85,7 +88,7 @@ final class GitSplitDiff: NSView {
             let column = NSView()
             let bar: NSStackView,body: NSView
             if text === newText {
-                let buttons = [NSButton(),NSButton(),previousFile,nextFile]
+                let buttons = [previousBlock,nextBlock,previousFile,nextFile]
                 for (i,b) in buttons.enumerated() {
                     b.image = NSImage(systemSymbolName:"chevron."+["up","down","left","right"][i],accessibilityDescription:nil)
                     b.toolTip = L.text(["Previous Change","Next Change","Previous File","Next File"][i])

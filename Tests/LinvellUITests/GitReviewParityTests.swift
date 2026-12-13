@@ -272,6 +272,9 @@ final class GitReviewParityTests: XCTestCase {
 
     func testSettingsPreviewCanHideToolbarWithoutChangingRenderingOrPreferences() throws {
         _ = NSApplication.shared
+        let defaults = UserDefaults.standard,original = defaults.object(forKey:"git.diffMode")
+        defer { defaults.set(original,forKey:"git.diffMode") }
+        defaults.set(2,forKey:"git.diffMode")
         let preview = GitReviewDiffView(frame:NSRect(x:0,y:0,width:800,height:400))
         let patch = "@@ -1 +1 @@\n-let value = 1\n+let value = 2\n"
         preview.render(patch,path:"Example.swift"); preview.layoutSubtreeIfNeeded()
