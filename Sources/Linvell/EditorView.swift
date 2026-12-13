@@ -510,10 +510,10 @@ final class EditorPane: NSView, NSTextViewDelegate {
     deinit { NotificationCenter.default.removeObserver(self) }
     @objc private func scrolled() { textView.cancelCodeHover(); gutter.needsDisplay = true; minimap.needsDisplay = true; paintSyntax(); if !followingPreviewScroll { onScroll?(scrollAnchor) } }
     var scrollAnchor: DocumentScrollAnchor {
-        guard let manager = textView.layoutManager,let container = textView.textContainer,manager.numberOfGlyphs > 0 else { return DocumentScrollAnchor(line:1,progress:0) }
+        guard let manager = textView.layoutManager,let container = textView.textContainer,document.storage.length > 0 else { return DocumentScrollAnchor(line:1,progress:0) }
         let y = scroll.contentView.bounds.minY,origin = textView.textContainerOrigin
-        let glyph = min(manager.numberOfGlyphs-1,manager.glyphIndex(for:NSPoint(x:0,y:max(0,y-origin.y)),in:container))
-        let offset = manager.characterIndexForGlyph(at:glyph),row = document.lines.line(at:offset)
+        let offset = manager.characterIndex(for:NSPoint(x:0,y:max(0,y-origin.y)),in:container,fractionOfDistanceBetweenInsertionPoints:nil)
+        let row = document.lines.line(at:min(offset,document.storage.length-1))
         let start = document.lines.starts[row],end = row+1 < document.lines.starts.count ? document.lines.starts[row+1] : document.storage.length
         let rect = manager.boundingRect(forGlyphRange:manager.glyphRange(forCharacterRange:NSRange(location:start,length:end-start),actualCharacterRange:nil),in:container)
         let fraction = max(0,min(0.999,(y-origin.y-rect.minY)/max(1,rect.height)))
@@ -522,11 +522,12 @@ final class EditorPane: NSView, NSTextViewDelegate {
     }
     var lastVisibleSourceLine: Int {
         guard let manager = textView.layoutManager, let container = textView.textContainer,
-              manager.numberOfGlyphs > 0 else { return 0 }
+              document.storage.length > 0 else { return 0 }
         let origin = textView.textContainerOrigin
         let visible = textView.visibleRect.offsetBy(dx:-origin.x,dy:-origin.y)
         let glyphs = manager.glyphRange(forBoundingRect:visible,in:container)
-        let glyph = min(manager.numberOfGlyphs-1,max(0,NSMaxRange(glyphs)-1))
+        guard glyphs.length > 0 else { return 0 }
+        let glyph = NSMaxRange(glyphs)-1
         return document.lines.line(at:manager.characterIndexForGlyph(at:glyph))
     }
     func scrollFromPreview(_ anchor: DocumentScrollAnchor) {
@@ -659,7 +660,6 @@ final class LineNumbers: NSView {
         let glyphs = lm.glyphRange(forBoundingRect:verticalViewport,in:tc)
         let current = pane.document.lines.line(at:editor.selectedRange().location)
         let starts = pane.document.lines.starts
-        let source = editor.string as NSString
         var glyph = glyphs.location
 
         func drawNumber(row: Int,fragment: NSRect) {
@@ -675,7 +675,7 @@ final class LineNumbers: NSView {
             let attrs: [NSAttributedString.Key:Any] = [.font:NSFont.monospacedDigitSystemFont(ofSize:11,weight:row == current ? .medium : .regular),.foregroundColor:row == current ? Theme.foreground : Theme.secondary]
             label.draw(at:NSPoint(x:bounds.maxX-10-label.size(withAttributes:attrs).width,y:y),withAttributes:attrs)
         }
-        while glyph < NSMaxRange(glyphs) && glyph < lm.numberOfGlyphs {
+        while glyph < NSMaxRange(glyphs) {
             var range = NSRange()
             let fragment = lm.lineFragmentRect(forGlyphAt:glyph,effectiveRange:&range)
             let index = lm.characterIndexForGlyph(at:glyph)
@@ -683,7 +683,10 @@ final class LineNumbers: NSView {
             if starts[row] == index,!pane.folding.hides(index) { drawNumber(row:row,fragment:fragment) }
             glyph = max(glyph+1,NSMaxRange(range))
         }
-        if starts.last == source.length,lm.extraLineFragmentTextContainer === tc {
+        let length = pane.document.storage.length
+        if starts.last == length,
+           NSMaxRange(lm.characterRange(forGlyphRange:glyphs,actualGlyphRange:nil)) == length,
+           lm.extraLineFragmentTextContainer === tc {
             drawNumber(row:starts.count-1,fragment:lm.extraLineFragmentRect)
         }
     }

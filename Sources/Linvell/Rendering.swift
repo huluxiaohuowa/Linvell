@@ -98,7 +98,7 @@ final class WindowFrameScheduler: NSObject {
         link.add(to:.main,forMode:.common); self.link = link
     }
     private func frame(_ link: CADisplayLink) {
-        guard let window,CACurrentMediaTime() <= until else { stop(); return }
+        guard let window,CACurrentMediaTime() <= until else { stop(); flush(); return }
         onFrame?(link.timestamp)
         // AppKit presents native scrolling itself. Force a display only for
         // queued work, such as a terminal update committed on this frame.

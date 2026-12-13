@@ -5,9 +5,9 @@ import Ink
 import LinvellCore
 
 enum MarkdownRendering {
-    static func html(_ text: String,colors: [UInt32],profile: Theme.Profile? = nil) -> String {
+    static func html(_ text: String,colors: [UInt32],profile: Theme.Profile? = nil,lines: LineIndex? = nil) -> String {
         let color = { (index: Int) in String(format:"#%06X",colors[index]) }
-        let lines = LineIndex(text)
+        let lines = lines ?? LineIndex(text)
         var parser = MarkdownParser()
         for target: Modifier.Target in [.headings,.paragraphs,.codeBlocks,.lists,.tables,.blockquotes,.horizontalLines] {
             parser.addModifier(Modifier(target:target) { input in
@@ -105,30 +105,44 @@ final class MarkdownPreview: NSView, WKNavigationDelegate {
     required init?(coder: NSCoder) { fatalError() }
     deinit { work?.cancel() }
     func render(_ text: String) {
-        sourceLines = LineIndex(text).starts.count
         work?.cancel(); let token = UUID(); generation = token
         let colors = Theme.palette
         let profile = Theme.pluginTheme == nil ? Theme.profile : nil
         let rawHTML = isHTML
         let item = DispatchWorkItem { [weak self] in
-            let html = rawHTML ? Self.documentHTML(text) : MarkdownRendering.html(text,colors:colors,profile:profile)
+            let lines = rawHTML ? nil : LineIndex(text)
+            let count = lines?.starts.count ?? 1
+            let html = rawHTML ? Self.documentHTML(text) : MarkdownRendering.html(text,colors:colors,profile:profile,lines:lines)
             DispatchQueue.main.async { [weak self] in
                 guard let self,self.generation == token else { return }
+                self.sourceLines = count
                 self.webView.loadHTMLString(html,baseURL:URL(string:"linvell-preview://document/")!)
             }
         }
         work = item; DispatchQueue.global(qos:.userInitiated).asyncAfter(deadline:.now()+0.2,execute:item)
     }
+    // Both directions share a key so only the latest gesture wins each frame.
+    private func syncOnFrame(_ work: @escaping (MarkdownPreview) -> Void) {
+        guard let window else { work(self); return }
+        Rendering.enqueue(in:window,key:ObjectIdentifier(self)) { [weak self] in
+            if let self { work(self) }
+        }
+    }
     func scrollFromSource(_ anchor: DocumentScrollAnchor) {
-        guard !isHTML else { return }; lastScrollAnchor = anchor
-        guard webView.url != nil,!webView.isLoading,anchor.line.isFinite,anchor.progress.isFinite else { return }
-        webView.evaluateJavaScript("window.__linvellSourceScroll && window.__linvellSourceScroll(\(anchor.line),\(anchor.progress))",in:nil,in:.defaultClient,completionHandler:{ _ in })
+        guard !isHTML,anchor.line.isFinite,anchor.progress.isFinite else { return }
+        lastScrollAnchor = anchor
+        syncOnFrame { preview in
+            let webView = preview.webView
+            guard webView.url != nil,!webView.isLoading else { return }
+            webView.evaluateJavaScript("window.__linvellSourceScroll && window.__linvellSourceScroll(\(anchor.line),\(anchor.progress))",in:nil,in:.defaultClient,completionHandler:{ _ in })
+        }
     }
     func receivedScroll(_ body: Any) {
         guard !isHTML,let value = body as? [String:Any],let line = value["line"] as? Double,let progress = value["progress"] as? Double,
               line.isFinite,progress.isFinite,progress >= 0,progress <= 1 else { return }
         let anchor = DocumentScrollAnchor(line:min(Double(sourceLines+1),max(1,line)),progress:progress)
-        lastScrollAnchor = anchor; onScroll?(anchor)
+        lastScrollAnchor = anchor
+        syncOnFrame { $0.onScroll?(anchor) }
     }
     func webView(_ webView: WKWebView,didFinish navigation: WKNavigation!) { scrollFromSource(lastScrollAnchor) }
     static func documentHTML(_ source: String) -> String {

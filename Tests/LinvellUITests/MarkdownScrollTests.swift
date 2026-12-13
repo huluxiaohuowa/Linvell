@@ -30,6 +30,21 @@ final class MarkdownScrollTests: XCTestCase {
         RunLoop.current.run(until:Date().addingTimeInterval(0.25))
         let y = (try evaluate("window.scrollY",in:preview.webView) as? NSNumber)?.doubleValue ?? 0
         XCTAssertGreaterThan(y,100,"Scrolling source must move the rendered preview.")
+        // Repeated scroll positions must not measure every block on each event.
+        let reads = try evaluate("""
+        (() => {
+          const original = Element.prototype.getBoundingClientRect;
+          let reads = 0;
+          Element.prototype.getBoundingClientRect = function() { reads++; return original.call(this); };
+          try {
+            window.__linvellSourceScroll(40,.1);
+            reads = 0;
+            for (let i=41;i<90;i++) window.__linvellSourceScroll(i,i/400);
+            return reads;
+          } finally { Element.prototype.getBoundingClientRect = original; }
+        })()
+        """,in:preview.webView)
+        XCTAssertEqual((reads as? NSNumber)?.intValue,0)
         _ = try evaluate("window.scrollTo(0,0)",in:preview.webView)
         RunLoop.current.run(until:Date().addingTimeInterval(0.25))
         XCTAssertLessThan(pane.scroll.contentView.bounds.minY,5,"Scrolling preview back to top must move the source too.")

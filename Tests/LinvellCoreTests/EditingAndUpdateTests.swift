@@ -12,6 +12,23 @@ final class EditingAndUpdateTests: XCTestCase {
             for p in 0...text.utf16.count { XCTAssertEqual(index.line(at:p),LineIndex(text).line(at:p)) }
         }
     }
+    func testLineIndexShiftsAcrossDistantUnicodeEdits() {
+        var text = String(repeating:"中😀e\u{301}\n",count:500)
+        let index = LineIndex(text),snapshot = index.starts
+        for i in 0..<160 {
+            let row = i%2 == 0 ? i : 450-i
+            let start = index.starts[row]
+            let range = NSRange(location:start,length:i%3 == 0 ? index.starts[row+1]-start : 0)
+            let replacement = ["🚀\nabc","汉字","\n\n",""][i%4]
+            text = (text as NSString).replacingCharacters(in:range,with:replacement)
+            index.apply(range:range,replacement:replacement)
+            let expected = [0]+text.utf16.enumerated().compactMap { $0.element == 10 ? $0.offset+1 : nil }
+            XCTAssertEqual(Array(index.starts),expected)
+            XCTAssertEqual(index.line(at:expected[row]),row)
+        }
+        XCTAssertEqual(snapshot.last,3000)
+    }
+
     func testLineIndexManyEdits() {
         var text = "",index = LineIndex("")
         for n in 0..<400 {
