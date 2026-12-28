@@ -137,9 +137,10 @@ extension GitWorkspace {
 }
 
 extension WorkspaceController {
-    private func withGitWorkspace(_ action: (GitWorkspace) -> Void) {
+    private func withGitWorkspace(_ name: String = #function,_ action: (GitWorkspace) -> Void) {
         if gitWorkspaceView == nil || editors.arrangedSubviews.first !== gitWorkspaceView { gitWorkspace() }
         guard let git = gitWorkspaceView,editors.arrangedSubviews.first === git,!git.running else { return }
+        guard !git.routeGitMenu(String(name.prefix { $0 != "(" })) else { return }
         action(git)
     }
 

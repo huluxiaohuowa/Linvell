@@ -1,5 +1,6 @@
 import AppKit
 import LinvellCore
+import LinvellGitUI
 import LinvellPluginKit
 import SwiftTerm
 
@@ -108,6 +109,7 @@ final class WorkspaceController: NSWindowController, NSWindowDelegate, NSOutline
     let tabScroll = TabScrollView()
     let editorHost = NSView()
     private var editorCard: NSView?
+    private var editorMargins: [NSLayoutConstraint] = []
     let titleBarBacking = NSView()
     private let workspaceHeader = NSView()
     private var focusState: (Bool,Bool)?
@@ -178,6 +180,7 @@ final class WorkspaceController: NSWindowController, NSWindowDelegate, NSOutline
     var remoteFolderPicker: RemoteFolderPicker?
     var runWorkspaceView: RunWorkspace?
     var gitWorkspaceView: GitWorkspace?
+    var gitOverview: LinvellGitHost?
 
     init(pluginStore: PluginStore = .shared,managedAutoload: Bool = false) {
         self.installedPluginStore = pluginStore;self.managedPluginAutoload = managedAutoload
@@ -372,6 +375,18 @@ final class WorkspaceController: NSWindowController, NSWindowDelegate, NSOutline
     }
     func showSidebar(_ kind: String) {
         sidebar.refreshTheme()
+        if kind == "git" {
+            guard let host = displayedGitHost else { showSidebar("files"); return }
+            sidebarKind = kind
+            sidebar.isHidden = false
+            if host.sidebarView.superview !== sidebar {
+                sidebar.subviews.forEach { $0.removeFromSuperview() }
+                Theme.pin(host.sidebarView,in:sidebar)
+            }
+            selectActivity(2)
+            body.adjustSubviews()
+            return
+        }
         if kind == "agents",let agentWorkspace {
             sidebarKind = kind; sidebar.isHidden = false
             sidebar.subviews.forEach { $0.removeFromSuperview() }
@@ -435,6 +450,7 @@ final class WorkspaceController: NSWindowController, NSWindowDelegate, NSOutline
     }
     var projectToolsReportLoader: ((Int) throws -> ProjectTools.Reports)?
     @objc func projectTools() {
+        if sidebarKind == "git" { showSidebar("files") }
         guard let project = remoteConnection != nil ? URL(fileURLWithPath:remoteDirectory) : root?.url else { openFolder(); return }
         preserveEditorPosition()
         current = nil; activePane = nil; panes = []; markdownView = nil
@@ -444,11 +460,27 @@ final class WorkspaceController: NSWindowController, NSWindowDelegate, NSOutline
         status.stringValue = L.text("Project-scoped tools"); modeLabel.stringValue = L.text("TOOLS")
         selectActivity(4)
     }
-    @objc func gitWorkspace() {
+    @objc func gitWorkspace() { openGitWorkspace(sessionID:nil) }
+    func openGitWorkspace(sessionID:UUID?) {
         let repository: GitRepository
         if let remoteConnection { repository = gitRepositoryFactory(remoteConnection,remoteDirectory) }
         else if let project = root?.url { repository = GitRepository(root:project) }
-        else { openFolder(); return }
+        else {
+            GitWorkspace.prepareGitCatalog()
+            let overview = gitOverview ?? LinvellGitHost(path:nil)
+            gitOverview = overview
+            overview.onOpen = { [weak self] url in self?.open(url) }
+            overview.onTools = { [weak self] path in self?.openLocalGitTools(path) }
+            preserveEditorPosition()
+            current = nil; activePane = nil; panes = []; markdownView = nil
+            editors.arrangedSubviews.forEach { $0.removeFromSuperview() }
+            editors.addArrangedSubview(overview); editors.adjustSubviews(); renderTabs()
+            previewButton.isHidden = true; breadcrumb.stringValue = L.text("Source Control")
+            status.stringValue = L.text("Git repository"); modeLabel.stringValue = "GIT"
+            attachGitSidebar(overview)
+            return
+        }
+        gitOverview?.shutdown(); gitOverview = nil
         if let previous = gitWorkspaceView,previous.workspaceDirectory != repository.directory || previous.repository.remote?.host != repository.remote?.host {
             guard !previous.running else { status.stringValue = L.text("Finish the current Git operation first."); return }
             previous.shutdown(); gitWorkspaceView = nil
@@ -523,12 +555,21 @@ final class WorkspaceController: NSWindowController, NSWindowDelegate, NSOutline
             } else { self.setProject(repo.root); guard self.root?.url == repo.root else { return } }
             self.gitWorkspace()
         }
+        git.onOpenToolsForRepository = { [weak self] path in self?.openLocalGitTools(path) }
+        git.onGitSidebar = { [weak self] visible in
+            guard let self else { return }
+            if visible { self.showSidebar("git") }
+            else if self.sidebarKind == "git" { self.sidebar.isHidden = true; self.body.adjustSubviews() }
+        }
+        git.installGitHost(sessionID:sessionID)
         editors.addArrangedSubview(git); editors.adjustSubviews(); renderTabs()
         previewButton.isHidden = true; breadcrumb.stringValue = L.text("Source Control")
         status.stringValue = L.text("Git repository"); modeLabel.stringValue = "GIT"
-        sidebar.isHidden = true; body.adjustSubviews(); selectActivity(2)
+        if let host = git.visibleGitHost { attachGitSidebar(host) }
+        else { sidebar.isHidden = true; body.adjustSubviews(); selectActivity(2) }
     }
     @objc func runWorkspace() {
+        if sidebarKind == "git" { showSidebar("files") }
         let directory = remoteConnection == nil ? (root?.url.path ?? current?.fileURL?.deletingLastPathComponent().path) : remoteDirectory
         guard let directory else { openFolder(); return }
         if let existing = runWorkspaceView,existing.directory != directory || existing.remote?.host != remoteConnection?.host {
@@ -550,8 +591,20 @@ final class WorkspaceController: NSWindowController, NSWindowDelegate, NSOutline
         previewButton.isHidden = true; breadcrumb.stringValue = L.text("Run & Preview"); modeLabel.stringValue = "RUN"
     }
 
+    private func updateEditorBackdrop(_ pane:NSView?) {
+        // Git already provides its own padding. Let its canvas reach the split edges.
+        let git = pane is GitWorkspace || pane is LinvellGitHost
+        center.layer?.backgroundColor = (git ? Theme.canvas : NSColor.clear).cgColor
+        for margin in editorMargins { margin.constant = git ? 0 : 6 }
+        if #available(macOS 26.0, *),let glass = editorCard as? NSGlassEffectView {
+            glass.cornerRadius = git ? 0 : 12
+        } else {
+            editorCard?.layer?.cornerRadius = git ? 0 : 12
+        }
+    }
+
     private func setupCenter() {
-        center.layer?.backgroundColor = NSColor.clear.cgColor
+        editors.onPrimaryPaneChange = { [weak self] pane in self?.updateEditorBackdrop(pane) }
         tabs.orientation = .horizontal; tabs.spacing = 5; tabs.alignment = .centerY
         tabs.edgeInsets = NSEdgeInsets(top:0,left:6,bottom:0,right:6)
         tabScroll.owner = self
@@ -574,10 +627,20 @@ final class WorkspaceController: NSWindowController, NSWindowDelegate, NSOutline
         let card = WorkspaceGlass.surface(containing:content,radius:12)
         WorkspaceGlass.tintEditor(card,workspace:true)
         editorCard = card
-        Theme.pin(card,in:center,inset:6)
+        card.translatesAutoresizingMaskIntoConstraints = false
+        center.addSubview(card)
+        editorMargins = [
+            card.leadingAnchor.constraint(equalTo:center.leadingAnchor),
+            center.trailingAnchor.constraint(equalTo:card.trailingAnchor),
+            card.topAnchor.constraint(equalTo:center.topAnchor),
+            center.bottomAnchor.constraint(equalTo:card.bottomAnchor)
+        ]
+        updateEditorBackdrop(editors.arrangedSubviews.first)
+        NSLayoutConstraint.activate(editorMargins)
     }
 
     private func showWelcome() {
+        if sidebarKind == "git" { showSidebar("files") }
         editors.arrangedSubviews.forEach { $0.removeFromSuperview() }; panes = []; activePane = nil
         markdownView = nil; editors.addArrangedSubview(WelcomeView(owner:self))
     }
@@ -623,7 +686,7 @@ final class WorkspaceController: NSWindowController, NSWindowDelegate, NSOutline
         outline.reloadData(); UserDefaults.standard.set(url.path,forKey:"lastProject")
         WorkspaceSession.save(.local(path:project.url.path))
         indexProjectFiles(project)
-        if wasRemote || sidebarKind != "files" { showSidebar(wasRemote ? "files" : sidebarKind) }
+        if wasRemote || sidebarKind != "files" { showSidebar(wasRemote || sidebarKind == "git" ? "files" : sidebarKind) }
         agentProjectDidChange()
     }
     func open(_ url: URL,completion: (() -> Void)? = nil) {
@@ -658,6 +721,7 @@ final class WorkspaceController: NSWindowController, NSWindowDelegate, NSOutline
         }
     }
     func activate(_ document: OpenDocument) {
+        if sidebarKind == "git" { showSidebar("files") }
         latestOpenRequest = nil
         preserveEditorPosition()
         if !documents.contains(where: { $0 === document }) { documents.append(document) }
@@ -828,7 +892,7 @@ final class WorkspaceController: NSWindowController, NSWindowDelegate, NSOutline
     }
     func windowShouldClose(_ sender: NSWindow) -> Bool { autoSaveWork.values.forEach { $0.cancel() }; autoSaveWork.removeAll(); return documents.allSatisfy(mayClose) && mayCloseTerminal() && mayCloseAgents() }
     func mayCloseTerminal() -> Bool {
-        if gitWorkspaceView?.running == true {
+        if gitWorkspaceView?.running == true || gitOverview?.running == true {
             let alert = ThemedAlert(); alert.messageText = L.text("Finish the current Git operation first.")
             alert.informativeText = L.text("Close the interactive Git console with Stop Console, or wait for the operation to finish.")
             alert.runModal(); return false
@@ -841,6 +905,7 @@ final class WorkspaceController: NSWindowController, NSWindowDelegate, NSOutline
     }
     func terminateTerminal() {
         gitWorkspaceView?.shutdown()
+        gitOverview?.shutdown(); gitOverview = nil
         runWorkspaceView?.shutdown()
         allTerminals.forEach(stopShell)
         terminalGroups.removeAll(); terminal = nil; terminalHost?.removeFromSuperview(); terminalHost = nil
@@ -1033,8 +1098,9 @@ final class WorkspaceController: NSWindowController, NSWindowDelegate, NSOutline
         updateWorkspaceMaterial()
         if let view = window?.contentView { Theme.refreshViews(view) }
         activity.layer?.backgroundColor = NSColor.clear.cgColor
-        center.layer?.backgroundColor = NSColor.clear.cgColor
+        updateEditorBackdrop(editors.arrangedSubviews.first)
         if sidebarKind == "files" { sidebar.layer?.backgroundColor = NSColor.clear.cgColor }
+        GitWorkspace.updateGitPalette()
         gitWorkspaceView?.refreshTheme()
         allAgentWorkspaces.forEach { $0.refreshTheme() }; runWorkspaceView?.refreshTheme(); remoteBrowser?.table.reloadData()
         panes.forEach { $0.updateTheme() }; outline.reloadData(); renderTabs()
@@ -1045,7 +1111,7 @@ final class WorkspaceController: NSWindowController, NSWindowDelegate, NSOutline
         allTerminals.forEach(configureTerminal)
         if let current,let markdownView { markdownView.render(current.buffer.text) }
         if let search = sidebar.subviews.first as? ToolSidebar { search.table.reloadData() }
-        else if sidebarKind != "files" { showSidebar(sidebarKind) }
+        else if sidebarKind != "files" && sidebarKind != "git" { showSidebar(sidebarKind) }
         selectActivity(selectedActivity)
     }
     func relocalize() {

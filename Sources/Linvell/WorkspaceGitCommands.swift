@@ -27,8 +27,9 @@ extension WorkspaceController {
         else { location = root.map { .local(path:$0.url.path) } }
         return location.map { GitRepositoryOrganization.showsWorktrees($0) } ?? false
     }
-    private func activeGit(_ action: (GitWorkspace) -> Void) {
+    private func activeGit(_ name: String = #function,_ action: (GitWorkspace) -> Void) {
         guard let git = gitWorkspaceView,editors.arrangedSubviews.first === git,!git.running,window?.attachedSheet == nil else { return }
+        guard !git.routeGitMenu(String(name.prefix { $0 != "(" })) else { return }
         action(git)
     }
     @objc func showGitChanges() { activeGit { $0.showChangesFromMenu() } }

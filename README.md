@@ -72,6 +72,10 @@ Create an isolated task branch/worktree from **Project → New Task Workspace…
 
 ## Remote development, running and Git
 
+Local Source Control embeds [GitX](Vendor/GitX/README.md) in the editor and follows the Linvell theme. Repositories, branches, worktrees, stashes and tags share the same sidebar. Use ⌥1–4 for Changes, History, Branches and Stats, or ⌘K to switch repositories. Staging is the default. Changelists commit the selected files’ working copies, including unstaged edits. **Editor Tools** opens Linvell’s reviews, submodules, worktree finishing and operation console. Use **Source Control** to return. SSH workspaces use Linvell’s remote Git tools.
+
+本地源代码管理在编辑器内使用 [GitX](Vendor/GitX/README.md)，跟随 Linvell 主题。仓库、分支、工作树、贮藏和标签共用左侧栏。用 ⌥1–4 切换文件状态、提交历史、分支贮藏和仓库统计，⌘K 切换仓库。默认使用暂存区。切换到变更列表后，提交会包含所选文件中尚未暂存的修改。点「编辑器工具」可进入 Linvell 的代码审查、子模块、工作树收尾和操作控制台，点「源代码管理」返回。SSH 工作区继续使用 Linvell 远程 Git 工具。
+
 Linvell includes [existing agent CLI integration](docs/AGENT_CLI.md) for Codex, OpenCode, Pi, Claude Code and DeepSeek Harness, with concurrent sessions, live provider switching, native terminal resume, in-workspace file/image opening, SSH execution, and local-agent access to SSH projects through optional, user-installed Mutagen synchronization. Shared desktop/CLI stores are supported; cloud-only sessions need the provider's handoff. No agent runtime is bundled.
 
 Read the bilingual [usage guide](https://linvell.fuluwa.top/guide.html) for SSH workspaces, local/remote run and web preview, Git Graph, VS Code-style shortcuts and normal/Vim multi-selection editing. Guide source is maintained in [linvell-web](https://github.com/huluxiaohuowa/linvell-web/tree/main/docs).

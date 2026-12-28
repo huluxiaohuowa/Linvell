@@ -8,15 +8,22 @@ final class ResizablePanes: NSView {
     var firstMinimum: CGFloat = 120
     var secondMinimum: CGFloat = 120
     var position: CGFloat?
+    var onPrimaryPaneChange: ((NSView?) -> Void)?
     var onResize: ((CGFloat) -> Void)?
     var arrangedSubviews: [NSView] { subviews.filter { $0 !== handle } }
     override func didAddSubview(_ subview: NSView) { super.didAddSubview(subview); needsLayout = true }
-    override func willRemoveSubview(_ subview: NSView) { super.willRemoveSubview(subview); needsLayout = true }
+    override func willRemoveSubview(_ subview: NSView) {
+        if let onPrimaryPaneChange,arrangedSubviews.first === subview {
+            onPrimaryPaneChange(arrangedSubviews.dropFirst().first)
+        }
+        super.willRemoveSubview(subview); needsLayout = true
+    }
     private lazy var handle = PaneHandle(owner:self)
     override var isFlipped: Bool { true }
     func addArrangedSubview(_ view: NSView) {
         view.translatesAutoresizingMaskIntoConstraints = true
         addSubview(view,positioned:.below,relativeTo:subviews.contains(handle) ? handle : nil)
+        if let onPrimaryPaneChange,arrangedSubviews.first === view { onPrimaryPaneChange(view) }
         if !subviews.contains(handle) { addSubview(handle) }
         needsLayout = true
     }

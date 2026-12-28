@@ -1,5 +1,6 @@
 import AppKit
 import LinvellCore
+import LinvellGitUI
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSMenuDelegate {
     var workspaces: [WorkspaceController] = []
@@ -22,6 +23,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         NSApp.servicesProvider = self
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching:.keyDown) { [weak self] event in
             guard let self,let workspace = NSApp.keyWindow?.windowController as? WorkspaceController else { return event }
+            if workspace.displayedGitHost?.handleShortcut(event) == true { self.chordDeadline = nil; return nil }
             let command = event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command
             if let until = self.chordDeadline,Date() < until {
                 self.chordDeadline = nil
@@ -446,6 +448,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
 }
 
 L.configureLaunchLanguage()
+LinvellGitHost.handleCredentialRequest()
 let app = NSApplication.shared
 let delegate = AppDelegate()
 app.delegate = delegate

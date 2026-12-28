@@ -4,6 +4,82 @@ import LinvellCore
 @testable import Linvell
 
 final class GitLayoutTests: XCTestCase {
+    @MainActor func testGitUsesEditorSidebarAndTracksTheme() throws {
+        _ = NSApplication.shared
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let root = base.appendingPathComponent("Linvell",isDirectory:true)
+        try FileManager.default.createDirectory(at:root,withIntermediateDirectories:true)
+        defer { try? FileManager.default.removeItem(at:base) }
+        let repo = GitRepository(root:root)
+        for args in [["init","-b","main"],["config","commit.gpgsign","false"],["config","user.name","Linvell"],["config","user.email","demo@example.invalid"]] {
+            _ = try repo.run(args)
+        }
+        let file = root.appendingPathComponent("Editor.swift")
+        for (i,subject) in ["Create the editor","Add syntax highlighting","Track selections","Show changes in the gutter"].enumerated() {
+            try "let revision = \(i)\n".write(to:file,atomically:true,encoding:.utf8)
+            _ = try repo.run(["add","Editor.swift"])
+            try repo.commit(subject)
+        }
+        _ = try repo.run(["branch","feature/preview","HEAD~2"])
+        try "let revision = 5\n".write(to:file,atomically:true,encoding:.utf8)
+        let defaults = UserDefaults.standard
+        let keys = ["theme","followSystemTheme",L.languageKey]
+        let previous = keys.map { defaults.object(forKey:$0) }
+        let controller = WorkspaceController()
+        let window = try XCTUnwrap(controller.window)
+        defer {
+            controller.gitWorkspaceView?.shutdown()
+            controller.gitOverview?.shutdown()
+            window.orderOut(nil)
+            controller.recoveryTimer?.invalidate()
+            for (key,value) in zip(keys,previous) { defaults.set(value,forKey:key) }
+            GitWorkspace.updateGitPalette()
+        }
+        defaults.set(false,forKey:"followSystemTheme")
+        defaults.set("zh-Hans",forKey:L.languageKey)
+        controller.gitWorkspace()
+        let overview = try XCTUnwrap(controller.gitOverview)
+        XCTAssertTrue(overview.window === window)
+        XCTAssertEqual(controller.center.layer?.backgroundColor,Theme.canvas.cgColor)
+        XCTAssertTrue(overview.sidebarView.superview === controller.sidebar)
+        controller.root = FileNode(root)
+        controller.projectTitle.stringValue = root.lastPathComponent
+        controller.gitWorkspace()
+        let host = try XCTUnwrap(controller.displayedGitHost)
+        XCTAssertTrue(host.window === window)
+        XCTAssertTrue(host.sidebarView.superview === controller.sidebar)
+        XCTAssertEqual(controller.sidebar.subviews.count,1)
+        XCTAssertFalse(controller.sidebar.isHidden)
+        window.orderBack(nil)
+        let view = try XCTUnwrap(window.contentView)
+        for profile in [Theme.Profile.light,.paper,.nord] {
+            Theme.profile = profile
+            controller.applyTheme()
+            RunLoop.current.run(until:Date().addingTimeInterval(0.65))
+            view.layoutSubtreeIfNeeded()
+            XCTAssertTrue(controller.displayedGitHost === host)
+            XCTAssertTrue(host.sidebarView.superview === controller.sidebar)
+            XCTAssertGreaterThan(host.bounds.width,720)
+            XCTAssertEqual(controller.center.layer?.backgroundColor,Theme.canvas.cgColor)
+            let bitmap = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in:view.bounds))
+            view.cacheDisplay(in:view.bounds,to:bitmap)
+            let frame = controller.center.convert(controller.center.bounds,to:view)
+            let x = Int((frame.minX + 2) * CGFloat(bitmap.pixelsWide) / view.bounds.width)
+            XCTAssertEqual(bitmap.colorAt(x:x,y:bitmap.pixelsHigh/2)?.alphaComponent,1)
+            if let output = ProcessInfo.processInfo.environment["LINVELL_SNAPSHOT_DIR"] {
+                try XCTUnwrap(bitmap.representation(using:.png,properties:[:])).write(to:URL(fileURLWithPath:output).appendingPathComponent("workspace-"+profile.rawValue+".png"))
+            }
+        }
+        controller.showExplorer()
+        XCTAssertNil(host.sidebarView.superview)
+        controller.gitWorkspace()
+        XCTAssertTrue(controller.displayedGitHost === host)
+        XCTAssertTrue(host.sidebarView.superview === controller.sidebar)
+        controller.newFile()
+        XCTAssertEqual(controller.sidebarKind,"files")
+        XCTAssertEqual(controller.center.layer?.backgroundColor?.alpha,0)
+    }
+
     func testGraphAndActionsFitInNativeWorkspace() throws {
         _ = NSApplication.shared
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -36,13 +112,13 @@ final class GitLayoutTests: XCTestCase {
         let window = NSWindow(contentRect:NSRect(x:0,y:0,width:1240,height:780),styleMask:[.titled],backing:.buffered,defer:false)
         window.contentView = view
         defer { window.orderOut(nil); window.contentView = nil }
-        view.mode.selectedSegment = 1; view.reload()
+        view.showCommitGraph()
         let deadline = Date().addingTimeInterval(5)
         while view.commits.count < 4,Date() < deadline { RunLoop.current.run(until:Date().addingTimeInterval(0.05)) }
         XCTAssertEqual(view.commits.count,4); XCTAssertTrue(view.graph.contains { $0.width > 1 })
         view.layoutSubtreeIfNeeded()
         XCTAssertGreaterThan(view.table.bounds.height,200)
-        XCTAssertGreaterThanOrEqual(view.table.enclosingScrollView?.bounds.width ?? 0,280)
+        XCTAssertGreaterThan(view.table.enclosingScrollView?.bounds.width ?? 0,900)
         let diffDeadline = Date().addingTimeInterval(3)
         while view.diff.string.isEmpty,Date() < diffDeadline { RunLoop.current.run(until:Date().addingTimeInterval(0.05)) }
         view.layoutSubtreeIfNeeded()
@@ -173,10 +249,11 @@ final class GitLayoutTests: XCTestCase {
         window.contentView = view
         defer { view.gitPicker?.dismiss(); window.orderOut(nil); window.contentView = nil }
         func button(_ view: NSView,title: String) -> NSButton? {
-            if let button = view as? NSButton,button.title == L.text(title) { return button }
+            if let button = view as? NSButton,button.toolTip == L.text(title) { return button }
             return view.subviews.lazy.compactMap { button($0,title:title) }.first
         }
         let wrap = try XCTUnwrap(button(view,title:"Wrap Lines"))
+        XCTAssertEqual(wrap.imagePosition,.imageOnly)
         wrap.sendAction(wrap.action,to:wrap.target)
         XCTAssertTrue(view.diff.textContainer?.widthTracksTextView == true)
         XCTAssertFalse(view.diff.enclosingScrollView?.hasHorizontalScroller == true)

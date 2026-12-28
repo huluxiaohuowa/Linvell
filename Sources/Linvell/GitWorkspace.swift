@@ -1,5 +1,6 @@
 import AppKit
 import LinvellCore
+import LinvellGitUI
 
 final class GitWorkspace: NSView, NSTableViewDataSource, NSTableViewDelegate, NSSearchFieldDelegate, NSMenuDelegate {
     private(set) var repository: GitRepository
@@ -20,11 +21,19 @@ final class GitWorkspace: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
     private var reviewStaged = false
     var onOpenRepository: ((GitRepository) -> Void)?
     let pages = NSView()
-    var mainPage: NSView?
+    private let split = ResizablePanes()
+    private var comparisonControls: NSStackView!
+    private var changesWidth: CGFloat = 350
+    private var historyHeight: CGFloat?
     var submodulePage: GitSubmoduleView?
     var actionsPage: GitActionsView?
-    var running: Bool { busy || actionsPage?.running == true }
-    func shutdown() { autoFetchTimer?.invalidate(); repositoryRefresh?.invalidate(); repositoryRefresh = nil; actionsPage?.terminate() }
+    var gitHost: LinvellGitHost?
+    weak var nativeWorkspace: NSView?
+    var onGitSidebar: ((Bool) -> Void)?
+    var onOpenToolsForRepository: ((String) -> Void)?
+    lazy var returnToGit = Theme.actionButton("Source Control",target:self,action:#selector(returnToGitWorkspace))
+    var running: Bool { gitHost?.running == true || busy || actionsPage?.running == true }
+    func shutdown() { gitHost?.shutdown(); gitHost = nil; autoFetchTimer?.invalidate(); repositoryRefresh?.invalidate(); repositoryRefresh = nil; actionsPage?.terminate() }
     let branchesTable = ResponsiveTableView()
     private let sidebarScope = Theme.segmented([L.text("Branches"),L.text("Worktrees")])
     private var location: WorkspaceSession {
@@ -154,17 +163,19 @@ final class GitWorkspace: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
         message.maximumNumberOfLines = 3; message.usesSingleLineMode = false; message.cell?.wraps = true
         message.heightAnchor.constraint(equalToConstant:52).isActive = true
         message.delegate = self
-        let refresh = button("Refresh",#selector(reload))
+        let refresh = iconButton("arrow.clockwise","Refresh",#selector(reload))
         stage = button("Stage",#selector(stageSelected))
         unstage = button("Unstage",#selector(unstageSelected))
         unstageAll = button("Unstage All",#selector(unstageAllChanges))
         stageAll = button("Stage All",#selector(stageAllChanges))
         commit = Theme.actionButton("Commit",target:self,action:#selector(commitStaged),primary:true)
         actions.append(commit)
-        open = button("Open File",#selector(openSelected))
-        review = button("Add Review Comment…",#selector(addReviewComment))
+        open = iconButton("doc.text","Open File",#selector(openSelected))
+        review = iconButton("text.bubble","Add Review Comment…",#selector(addReviewComment))
         let branches = button("Branches and Tags",#selector(browseReferences)),fetch = button("Fetch",#selector(fetch)),pull = button("Pull",#selector(pull)),push = button("Push",#selector(push))
-        let bar = Theme.stack([Theme.label("Source Control",size:17,weight:.semibold),NSView(),refresh],spacing:12)
+        caption.maximumNumberOfLines = 1
+        caption.lineBreakMode = .byTruncatingMiddle
+        caption.setContentCompressionResistancePriority(.defaultLow,for:.horizontal)
         fileSearch.placeholderAttributedString = Theme.placeholder("Filter changed files")
         fileSearch.delegate = self
         let operations = Theme.stack([side,stage,unstage,stageAll,unstageAll,fileSearch],spacing:8)
@@ -178,7 +189,14 @@ final class GitWorkspace: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
         failureButton = button("Failed Command…",#selector(showFailedCommand))
         failureButton.isHidden = true
         pullControl = pull; pushControl = push
-        let network = Theme.stack([caption,failureButton,NSView(),fetch,pull,push,tools],spacing:8)
+        let branchIcon = NSImageView()
+        branchIcon.image = NSImage(systemSymbolName:"arrow.triangle.branch",accessibilityDescription:nil)
+        branchIcon.contentTintColor = Theme.liveAccent
+        returnToGit.isHidden = true
+        let network = Theme.stack([returnToGit,branchIcon,caption,failureButton,NSView(),fetch,pull,push,tools,refresh],spacing:6)
+        let header = Surface(Theme.panel)
+        header.layer?.cornerRadius = 12
+        Theme.pin(Theme.stack([network,Theme.stack([mode,NSView()])],orientation:.vertical,spacing:6),in:header,inset:10)
         let menu = NSMenu(); menu.delegate = self; table.menu = menu
         let branchMenu = NSMenu(); branchMenu.delegate = self; branchesTable.menu = branchMenu
         favoriteSnippets.spacing = 6
@@ -195,7 +213,7 @@ final class GitWorkspace: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
         hunkControls = Theme.stack([hunkPicker,hunkAction,lineAction,NSView()],spacing:10); hunkControls.isHidden = true
         let column = NSTableColumn(identifier:NSUserInterfaceItemIdentifier("changes")); column.width = 360; column.resizingMask = .autoresizingMask; table.addTableColumn(column)
         table.columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle; table.autoresizingMask = [.width]
-        table.headerView = nil; table.rowHeight = 58; table.intercellSpacing = .zero; table.dataSource = self; table.delegate = self
+        table.headerView = nil; table.rowHeight = 46; table.intercellSpacing = .zero; table.dataSource = self; table.delegate = self
         table.backgroundColor = Theme.livePanel; table.style = .plain; table.target = self; table.doubleAction = #selector(activateRow)
         table.setAccessibilityLabel(L.text("Git changes and history"))
         let list = ResponsiveScrollView(); list.documentView = table; list.hasVerticalScroller = true; list.drawsBackground = false; list.scrollerStyle = .overlay
@@ -205,7 +223,10 @@ final class GitWorkspace: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
         diff.setAccessibilityLabel(L.text("Git diff"))
         diff.usesFindBar = true; diff.isIncrementalSearchingEnabled = true
         let preview = ResponsiveScrollView(); preview.documentView = diff; preview.hasVerticalScroller = true; preview.hasHorizontalScroller = true; preview.drawsBackground = false; preview.scrollerStyle = .overlay
-        let split = ResizablePanes(); split.firstMinimum = 280; split.secondMinimum = 280
+        split.onResize = { [weak self] position in
+            guard let self else { return }
+            if self.split.isVertical { self.changesWidth = position } else { self.historyHeight = position }
+        }
         detailTitle.maximumNumberOfLines = 1; detailTitle.lineBreakMode = .byTruncatingTail
         detailMetadata.maximumNumberOfLines = 1; detailMetadata.lineBreakMode = .byTruncatingMiddle
         preview.verticalRulerView = GitDiffLineRuler(scroll:preview,editor:diff)
@@ -217,19 +238,20 @@ final class GitWorkspace: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
         diffMode.target = self; diffMode.action = #selector(changeDiffMode)
         diffHost.postsFrameChangedNotifications = true
         NotificationCenter.default.addObserver(self,selector:#selector(updateDiffMode),name:NSView.frameDidChangeNotification,object:diffHost)
-        let wrap = button("Wrap Lines",#selector(toggleDiffWrapping))
+        let wrap = iconButton("return","Wrap Lines",#selector(toggleDiffWrapping))
         swapComparison.target = self; swapComparison.action = #selector(swapSelectedComparison); swapComparison.isHidden = true
         inspectComparison.target = self; inspectComparison.action = #selector(compareSelectedCommits); inspectComparison.isHidden = true
-        let detailActions = Theme.stack([open,review,wrap,swapComparison,inspectComparison,NSView()],spacing:8)
+        let detailActions = Theme.stack([diffMode,NSView(),open,review,wrap],spacing:4)
         commitSummary.onNavigate = { [weak self] hash in self?.navigateToCommit(hash) }
         commitSummary.onBack = { [weak self] in self?.navigateBack() }
-        let diffModeRow = Theme.stack([diffMode,NSView()],spacing:0)
-        let diffPage = Theme.stack([detailTitle,detailMetadata,commitSummary,diffModeRow,detailActions,diffHost],orientation:.vertical,spacing:8)
+        comparisonControls = Theme.stack([swapComparison,inspectComparison,NSView()],spacing:8)
+        let diffPage = Theme.stack([detailTitle,detailMetadata,commitSummary,comparisonControls,detailActions,diffHost],orientation:.vertical,spacing:5)
+        comparisonControls.isHidden = true
         let diffPane = NSView()
         Theme.pin(diffPage,in:diffPane,inset:10)
         let otherColumn = NSTableColumn(identifier:NSUserInterfaceItemIdentifier("otherChanges"))
         otherChanges.addTableColumn(otherColumn); otherChanges.headerView = nil
-        otherChanges.rowHeight = 58; otherChanges.dataSource = self; otherChanges.delegate = self
+        otherChanges.rowHeight = 46; otherChanges.intercellSpacing = .zero; otherChanges.style = .plain; otherChanges.backgroundColor = Theme.livePanel; otherChanges.dataSource = self; otherChanges.delegate = self
         otherChanges.target = self; otherChanges.action = #selector(activateOppositeChange)
         let otherScroll = ResponsiveScrollView(); otherScroll.documentView = otherChanges; otherScroll.hasVerticalScroller = true
         otherPane = NSView()
@@ -237,8 +259,9 @@ final class GitWorkspace: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
         changeLists.isVertical = false; changeLists.firstMinimum = 85; changeLists.secondMinimum = 85
         changeLists.addArrangedSubview(list); changeLists.addArrangedSubview(otherPane)
         otherPane.isHidden = true
-        split.position = 360; split.addArrangedSubview(changeLists); split.addArrangedSubview(diffPane)
-        let navigation = Surface(Theme.panel)
+        changeLists.layer?.cornerRadius = 10
+        split.addArrangedSubview(changeLists); split.addArrangedSubview(diffPane)
+        let navigation = Surface(Theme.panel); navigation.layer?.cornerRadius = 12
         let repoName = Theme.label(project.lastPathComponent,size:14,weight:.semibold); repoName.lineBreakMode = .byTruncatingMiddle
         let branchColumn = NSTableColumn(identifier:NSUserInterfaceItemIdentifier("branches")); branchColumn.width = 180; branchColumn.resizingMask = .autoresizingMask
         branchesTable.addTableColumn(branchColumn); branchesTable.headerView = nil; branchesTable.rowHeight = 30; branchesTable.dataSource = self; branchesTable.delegate = self
@@ -249,13 +272,12 @@ final class GitWorkspace: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
         let branchScroll = ResponsiveScrollView(); branchScroll.documentView = branchesTable; branchScroll.hasVerticalScroller = true; branchScroll.drawsBackground = false
         let manageWorktrees = button("Manage Worktrees…",#selector(browseWorktrees)); manageWorktreesControl = manageWorktrees; manageWorktrees.isHidden = !worktreesEnabled
         Theme.pin(Theme.stack([repoName,button("Repositories…",#selector(browseRepositories)),sidebarScope,branchScroll,manageWorktrees,branches],orientation:.vertical,spacing:8),in:navigation,inset:12)
-        mainPage = split; Theme.pin(split,in:pages)
-        let modeRow = Theme.stack([mode,NSView()],spacing:0)
-        let details = Theme.stack([bar,modeRow,network,operations,historyControls,hunkControls,pages,commitBar],orientation:.vertical,spacing:8)
+        let details = Theme.stack([header,operations,historyControls,hunkControls,pages,commitBar],orientation:.vertical,spacing:8)
         let content = NSView()
         Theme.pin(details,in:content,inset:10)
         let root = ResizablePanes(); root.firstMinimum = 150; root.secondMinimum = 540; root.position = 190
         root.addArrangedSubview(navigation); root.addArrangedSubview(content)
+        nativeWorkspace = root
         Theme.pin(root,in:self,inset:8)
         for scroll in [list,branchScroll,otherScroll] {
             scroll.postsFrameChangedNotifications = true
@@ -279,7 +301,7 @@ final class GitWorkspace: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
         changeSide()
         reload()
         autoFetchTimer = Timer.scheduledTimer(withTimeInterval:15,repeats:true) { [weak self] _ in
-            guard let self,NSApp.isActive,self.window?.isVisible == true,!self.isHiddenOrHasHiddenAncestor else { return }
+            guard let self,NSApp.isActive,self.visibleGitHost == nil,self.window?.isVisible == true,!self.isHiddenOrHasHiddenAncestor else { return }
             self.refreshWorktreeStates()
             if self.mode.selectedSegment == 1,GitCommitTimeMode.current != .absolute,Date().timeIntervalSince(self.lastTimeRefresh) >= 60 {
                 self.lastTimeRefresh = Date(); self.table.reloadData()
@@ -287,12 +309,12 @@ final class GitWorkspace: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
         }
     }
     deinit { if let preferencesObserver { NotificationCenter.default.removeObserver(preferencesObserver) }; autoFetchTimer?.invalidate(); repositoryRefresh?.invalidate(); searchTask?.cancel() }
-    func refreshExternalState() { repositoryRefresh?.check(force:true) }
+    func refreshExternalState() { if let host = visibleGitHost { host.refresh() } else { repositoryRefresh?.check(force:true) } }
     private func installRepositoryRefresh() {
         guard repositoryRefresh == nil else { return }
         repositoryRefresh = GitWorkspaceRefresh(repository:repository,isVisible:{ [weak self] in
             guard let self else { return false }
-            return NSApp.isActive && self.window?.isVisible == true && !self.isHiddenOrHasHiddenAncestor && !self.running
+            return self.visibleGitHost == nil && NSApp.isActive && self.window?.isVisible == true && !self.isHiddenOrHasHiddenAncestor && !self.running
         },changed:{ [weak self] in self?.reload() })
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -336,6 +358,14 @@ final class GitWorkspace: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
         table.reloadData(); selectionChanged()
         actionsPage?.refreshTheme()
     }
+    private func iconButton(_ symbol: String,_ title: String,_ action: Selector) -> NSButton {
+        let control = Theme.button(symbol,help:title,target:self,action:action)
+        actions.append(control)
+        return control
+    }
+    func tableView(_ tableView: NSTableView,rowViewForRow row: Int) -> NSTableRowView? {
+        GitSelectionRow()
+    }
     private func button(_ title: String,_ action: Selector) -> NSButton {
         let button = Theme.actionButton(title,target:self,action:action); actions.append(button); return button
     }
@@ -374,7 +404,7 @@ final class GitWorkspace: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
             return label
         } else {
             if showsWorkingHistoryEntry,row == 0 {
-                return Theme.stack([Theme.label("Uncommitted Changes",size:13,weight:.semibold),Theme.label(L.format("%d changed files",changes.count),size:11,color:Theme.secondary)],orientation:.vertical,spacing:3)
+                return GitHistoryCell(changedFiles:changes.count)
             }
             let rows = displayedCommits,index = row-historyOffset
             guard rows.indices.contains(index) else { return nil }
@@ -383,8 +413,9 @@ final class GitWorkspace: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
     }
     func tableView(_ tableView: NSTableView,heightOfRow row: Int) -> CGFloat {
         if tableView === branchesTable { return 30 }
-        if tableView === otherChanges { return 58 }
-        return mode.selectedSegment == 0 && fileGroups[row] != nil ? 28 : 58
+        if tableView === otherChanges { return 46 }
+        if mode.selectedSegment == 1 { return GitHistoryCell.height }
+        return mode.selectedSegment == 0 && fileGroups[row] != nil ? 28 : 46
     }
     @objc private func activateRow() {
         let row = table.clickedRow
@@ -411,10 +442,10 @@ final class GitWorkspace: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
             selectionChanged()
         }
     }
-    func focusHistorySearch() { showCommitGraph(); window?.makeFirstResponder(historySearch) }
-    func showCommitGraph() { mode.selectedSegment = 1; modeChanged() }
-    @objc func showSubmodules() { mode.selectedSegment = 2; modeChanged() }
-    @objc func showOperations() { mode.selectedSegment = 3; modeChanged() }
+    func focusHistorySearch() { showEditorTools(); showCommitGraph(); window?.makeFirstResponder(historySearch) }
+    func showCommitGraph() { if let host = visibleGitHost { host.showHistory(); return }; mode.selectedSegment = 1; modeChanged() }
+    @objc func showSubmodules() { showEditorTools(); mode.selectedSegment = 2; modeChanged() }
+    @objc func showOperations() { showEditorTools(); mode.selectedSegment = 3; modeChanged() }
     @objc private func modeChanged() {
         updateMode()
         reloadRows()
@@ -596,7 +627,15 @@ final class GitWorkspace: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
                 submodulePage = page
             }
             Theme.pin(submodulePage!,in:pages)
-        } else if let mainPage { Theme.pin(mainPage,in:pages) }
+        } else {
+            let history = mode.selectedSegment == 1
+            split.isVertical = !history
+            split.firstMinimum = history ? 110 : 280
+            split.secondMinimum = history ? 240 : 280
+            split.position = history ? historyHeight : changesWidth
+            split.needsLayout = true
+            Theme.pin(split,in:pages)
+        }
     }
     @objc private func changeSidebarScope() {
         branchesTable.deselectAll(nil)
@@ -724,7 +763,7 @@ final class GitWorkspace: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
         if !splitDiff.isHidden { splitDiff.render(NSAttributedString()) }
         updateDiffMode()
         let endpoints = history ? selectedHistoryEndpoints() : []
-        swapComparison.isHidden = endpoints.count != 2; inspectComparison.isHidden = endpoints.count != 2
+        comparisonControls.isHidden = endpoints.count != 2; swapComparison.isHidden = endpoints.count != 2; inspectComparison.isHidden = endpoints.count != 2
         let workingSelected = history && endpoints.count == 1 && historySelectionOrder.first == ":working"
         if history,endpoints.count == 2 {
             renderSelectedComparison(endpoints[0],endpoints[1]); return
@@ -981,6 +1020,7 @@ final class GitWorkspace: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
     }
 
     func canPerformMenuAction(_ action: String) -> Bool {
+        if let host = visibleGitHost { return host.canPerformCommand(action) }
         switch action {
         case "commitGitChanges": return commit.isEnabled
         case "stageGitChanges": return stageAll.isEnabled

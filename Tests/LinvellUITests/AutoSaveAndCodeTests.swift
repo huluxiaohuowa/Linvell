@@ -129,11 +129,18 @@ final class AutoSaveAndCodeTests: XCTestCase {
         XCTAssertTrue(modules.table.enclosingScrollView is ResponsiveScrollView)
         XCTAssertEqual(modules.filtered.first?.path,"vendor/library")
     }
-    func testGitOperationsRunNativelyAndPersistAcrossWorkspaceSwitches() throws {
+    @MainActor func testGitOperationsRunNativelyAndPersistAcrossWorkspaceSwitches() throws {
         _ = try GitRepository(root:folder).run(["init","-b","main"])
         workspace.setProject(folder); workspace.gitWorkspace()
         let git = try XCTUnwrap(workspace.gitWorkspaceView)
+        let host = try XCTUnwrap(git.visibleGitHost)
+        XCTAssertEqual(host.selectedPath,folder.resolvingSymlinksInPath().path)
+        workspace.showGitChanges()
+        XCTAssertTrue(git.visibleGitHost === host)
+        workspace.showGitCommitGraph()
+        XCTAssertTrue(git.visibleGitHost === host)
         git.showOperations()
+        XCTAssertNil(git.visibleGitHost)
         let page = try XCTUnwrap(git.actionsPage)
         page.selectOperation("Submodule — Deinitialize",path:"vendor/a library")
         XCTAssertEqual(try GitOperation.customArguments(page.argv.stringValue),["submodule","deinit","--","vendor/a library"])
@@ -144,6 +151,9 @@ final class AutoSaveAndCodeTests: XCTestCase {
         workspace.activate(doc); workspace.gitWorkspace()
         XCTAssertTrue(workspace.gitWorkspaceView === git)
         XCTAssertTrue(git.actionsPage === page)
+        git.returnToGitWorkspace()
+        XCTAssertTrue(git.visibleGitHost === host)
+        git.shutdown()
         XCTAssertTrue(page.output.enclosingScrollView is ResponsiveScrollView)
     }
     func testLanguageAndGitPanelsLayoutWithoutOpeningAnotherApplication() throws {

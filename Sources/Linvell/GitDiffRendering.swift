@@ -44,6 +44,9 @@ enum GitDiffRendering {
         source.enumerateSubstrings(in:NSRange(location:0,length:source.length),options:.byLines) { line,range,_,_ in
             guard let line else { return }
             if line.hasPrefix("diff --git ") { flush(); inHunk = false }
+            if !inHunk {
+                patch.addAttribute(.foregroundColor,value:Theme.liveSecondary,range:range)
+            }
             if line.hasPrefix("+++ b/"),path == nil { currentPath = String(line.dropFirst(6)) }
             if line.hasPrefix("@@ ") { flush(); inHunk = true; patch.addAttribute(.foregroundColor,value:Theme.liveAccent,range:range); return }
             guard inHunk,let prefix = line.first,[" ","+","-"].contains(prefix) else { return }

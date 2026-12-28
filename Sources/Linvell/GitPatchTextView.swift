@@ -5,6 +5,23 @@ import LinvellCore
 final class GitPatchTextView: NSTextView {
     var apply: ((GitHunk?) -> Void)?
     var unstaging = false
+    // Extend the patch tint into empty space without adding selectable padding.
+    override func drawBackground(in rect: NSRect) {
+        super.drawBackground(in:rect)
+        guard let layoutManager,let textContainer,let textStorage else { return }
+        let origin = textContainerOrigin
+        let glyphs = layoutManager.glyphRange(forBoundingRect:rect.offsetBy(dx:-origin.x,dy:-origin.y),in:textContainer)
+        layoutManager.enumerateLineFragments(forGlyphRange:glyphs) { _,used,_,range,_ in
+            let index = layoutManager.characterIndexForGlyph(at:range.location)
+            guard index < textStorage.length,
+                  let tint = textStorage.attribute(.backgroundColor,at:index,effectiveRange:nil) as? NSColor else { return }
+            tint.withAlphaComponent(0.13).setFill()
+            let row = used.insetBy(dx:textContainer.lineFragmentPadding,dy:0).offsetBy(dx:origin.x,dy:origin.y)
+            NSRect(x:0,y:row.minY,width:row.minX,height:row.height).intersection(rect).fill()
+            NSRect(x:row.maxX,y:row.minY,width:max(0,self.bounds.width-row.maxX),height:row.height).intersection(rect).fill()
+        }
+    }
+
     override func menu(for event: NSEvent) -> NSMenu? {
         let menu = super.menu(for:event) ?? NSMenu()
         guard apply != nil else { return menu }
