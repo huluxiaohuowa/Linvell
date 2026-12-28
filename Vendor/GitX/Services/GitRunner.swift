@@ -137,6 +137,10 @@ actor GitRunner {
                 let outBox = DataBox()
                 let errBox = DataBox()
                 let group = DispatchGroup()
+                // A short-lived process can terminate before run() returns.
+                // Register both readers before the termination handler can notify.
+                group.enter()
+                group.enter()
 
                 process.terminationHandler = { terminatedProcess in
                     // Wait until both pipes have been drained to EOF before reading buffers.
@@ -169,18 +173,18 @@ actor GitRunner {
                 do {
                     try process.run()
                 } catch {
+                    group.leave()
+                    group.leave()
                     continuation.resume(throwing: error)
                     return
                 }
 
                 // Drain stdout and stderr concurrently to avoid 64KB pipe buffer deadlocks.
-                group.enter()
                 DispatchQueue.global(qos: .userInitiated).async {
                     outBox.data = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
                     group.leave()
                 }
 
-                group.enter()
                 DispatchQueue.global(qos: .userInitiated).async {
                     errBox.data = stderrPipe.fileHandleForReading.readDataToEndOfFile()
                     group.leave()
@@ -240,6 +244,10 @@ actor GitRunner {
                 let outBox = DataBox()
                 let errBox = DataBox()
                 let group = DispatchGroup()
+                // A short-lived process can terminate before run() returns.
+                // Register both readers before the termination handler can notify.
+                group.enter()
+                group.enter()
 
                 process.terminationHandler = { terminatedProcess in
                     group.notify(queue: DispatchQueue.global(qos: .userInitiated)) {
@@ -269,17 +277,17 @@ actor GitRunner {
                 do {
                     try process.run()
                 } catch {
+                    group.leave()
+                    group.leave()
                     continuation.resume(throwing: error)
                     return
                 }
 
-                group.enter()
                 DispatchQueue.global(qos: .userInitiated).async {
                     outBox.data = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
                     group.leave()
                 }
 
-                group.enter()
                 DispatchQueue.global(qos: .userInitiated).async {
                     errBox.data = stderrPipe.fileHandleForReading.readDataToEndOfFile()
                     group.leave()

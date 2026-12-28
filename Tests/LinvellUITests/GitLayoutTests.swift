@@ -1,10 +1,15 @@
 import XCTest
 import AppKit
+import Metal
 import LinvellCore
 @testable import Linvell
 
 final class GitLayoutTests: XCTestCase {
     @MainActor func testGitUsesEditorSidebarAndTracksTheme() throws {
+        // The hosted Intel VM can advertise a device but abort in MTLLoader on first draw.
+        let env = ProcessInfo.processInfo.environment
+        let hostedIntel = env["GITHUB_ACTIONS"] == "true" && env["RUNNER_ARCH"] == "X64"
+        try XCTSkipIf(hostedIntel || MTLCreateSystemDefaultDevice() == nil, "Rendering the SwiftUI workspace requires a Metal device")
         _ = NSApplication.shared
         let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let root = base.appendingPathComponent("Linvell",isDirectory:true)
