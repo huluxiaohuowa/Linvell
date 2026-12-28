@@ -2,10 +2,25 @@ import AppKit
 import LinvellCore
 import LinvellGitUI
 
+// AppKit can still be applying a selection when it posts the change notification.
+// Limit both programmatic and interactive selections before the table applies them.
+final class GitWorkspaceTable: ResponsiveTableView {
+    var comparisonSelection: ((IndexSet) -> IndexSet)?
+
+    override func selectRowIndexes(_ indexes:IndexSet,byExtendingSelection extend:Bool) {
+        let proposed = extend ? selectedRowIndexes.union(indexes) : indexes
+        if proposed.count > 2,let limited = comparisonSelection?(proposed),limited != proposed {
+            super.selectRowIndexes(limited,byExtendingSelection:false)
+        } else {
+            super.selectRowIndexes(indexes,byExtendingSelection:extend)
+        }
+    }
+}
+
 final class GitWorkspace: NSView, NSTableViewDataSource, NSTableViewDelegate, NSSearchFieldDelegate, NSMenuDelegate {
     private(set) var repository: GitRepository
     let workspaceDirectory: String
-    let table = ResponsiveTableView(),diff = GitPatchTextView()
+    let table = GitWorkspaceTable(),diff = GitPatchTextView()
     let mode = Theme.segmented([L.text("Changes"),L.text("Commit Graph"),L.text("Submodules"),L.text("Git Operations")])
     let side = Theme.segmented([L.text("Working Tree"),L.text("Staged")])
     let message = NSTextField(),caption = Theme.label("",size:12,color:Theme.secondary)
@@ -216,6 +231,7 @@ final class GitWorkspace: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
         hunkControls = Theme.stack([hunkPicker,hunkAction,lineAction,NSView()],spacing:10); hunkControls.isHidden = true
         let column = NSTableColumn(identifier:NSUserInterfaceItemIdentifier("changes")); column.width = 360; column.resizingMask = .autoresizingMask; table.addTableColumn(column)
         table.columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle; table.autoresizingMask = [.width]
+        table.comparisonSelection = { [weak self] rows in self?.comparisonRows(rows) ?? rows }
         table.headerView = nil; table.rowHeight = 46; table.intercellSpacing = .zero; table.dataSource = self; table.delegate = self
         table.backgroundColor = Theme.livePanel; table.style = .plain; table.target = self; table.doubleAction = #selector(activateRow)
         table.setAccessibilityLabel(L.text("Git changes and history"))
@@ -437,6 +453,18 @@ final class GitWorkspace: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
             reloadRows(preferredRow:row)
         } else if open.isEnabled { openSelected() }
     }
+    private func comparisonRows(_ proposed:IndexSet) -> IndexSet {
+        guard mode.selectedSegment == 1,proposed.count > 2 else { return proposed }
+        let retained = historySelectionOrder.compactMap(historyRow).filter(proposed.contains)
+        guard let base = retained.first ?? proposed.first,
+              let target = proposed.subtracting(IndexSet(retained)).last(where:{ $0 != base }) else { return proposed }
+        return IndexSet([base,target])
+    }
+
+    func tableView(_ tableView:NSTableView,selectionIndexesForProposedSelection proposed:IndexSet) -> IndexSet {
+        tableView === table ? comparisonRows(proposed) : proposed
+    }
+
     func tableViewSelectionDidChange(_ notification: Notification) {
         if notification.object as? NSTableView === table {
             guard !suppressHistorySelection else { return }
@@ -444,12 +472,6 @@ final class GitWorkspace: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
             if mode.selectedSegment == 1 {
                 let keys = table.selectedRowIndexes.compactMap { historyKey(at:$0) }
                 historySelectionOrder = historySelectionOrder.filter(keys.contains)+keys.filter { !historySelectionOrder.contains($0) }
-                if historySelectionOrder.count > 2 {
-                    historySelectionOrder = [historySelectionOrder[0],historySelectionOrder.last!]
-                    suppressHistorySelection = true
-                    table.selectRowIndexes(IndexSet(historySelectionOrder.compactMap(historyRow)),byExtendingSelection:false)
-                    suppressHistorySelection = false
-                }
             } else { historySelectionOrder = [] }
             selectionChanged()
         }
@@ -872,7 +894,7 @@ final class GitWorkspace: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
         updateActionAvailability()
         guard mode.selectedSegment < 2 else { return }
         let history = mode.selectedSegment == 1
-        table.allowsMultipleSelection = history
+        if table.allowsMultipleSelection != history { table.allowsMultipleSelection = history }
         let change = selectedChange,commit = selectedCommit,hash = commit?.hash
         diff.string = ""; detailMetadata.stringValue = ""; commitSummary.isHidden = true
         if !splitDiff.isHidden { splitDiff.render(NSAttributedString()) }

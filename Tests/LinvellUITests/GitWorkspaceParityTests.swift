@@ -52,7 +52,8 @@ final class GitWorkspaceParityTests: XCTestCase {
         view.table.selectRowIndexes(IndexSet(integer:0),byExtendingSelection:true)
         wait { view.diff.string.contains("-let value = 2") && view.diff.string.contains("+let value = 99") }
         view.table.selectRowIndexes(IndexSet(integer:3),byExtendingSelection:true)
-        XCTAssertEqual(view.table.selectedRowIndexes.count,2)
+        XCTAssertEqual(view.table.selectedRowIndexes,IndexSet([2,3]))
+        wait { view.diff.string.contains("-let value = 2") && view.diff.string.contains("+let value = 1") }
         view.navigateToCommit(view.commits[0].hash)
         wait { descendants(view).compactMap { $0 as? NSTextView }.contains { $0.string == "Full body 3" } }
         try capture(view,"git-commit-navigation")
