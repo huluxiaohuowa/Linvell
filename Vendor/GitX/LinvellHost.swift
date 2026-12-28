@@ -1,5 +1,7 @@
 import AppKit
+import CryptoKit
 import SwiftUI
+import struct LinvellCore.GitRepository
 
 /// One catalog per process, one independent tab selection per editor window.
 @MainActor
@@ -12,6 +14,7 @@ public final class LinvellGitHost: NSView {
     }()
     private let store: AppStore
     private let session: WindowSession
+    public var onRemoteDirectory: ((String,Bool) -> Void)?
     public var onRevealSidebar: (() -> Void)?
     public var onToggleSidebar: (() -> Void)?
     public var onNewEditor: ((String,UUID) -> Void)?
@@ -46,14 +49,14 @@ public final class LinvellGitHost: NSView {
     public func dismissPanel() { session.dismissPanel() }
     public func invoke(_ action:String,path:String? = nil) {
         guard !running,selectedPath != nil else { return }
-        onCommand?(action,path)
+        onCommand?(action,path.map(SSHGitRoute.path))
     }
-    public func openLocalRepository(_ path:String) {
+    public func openRepositoryPath(_ path:String) {
         guard !running else { return }
         selectRepository(path)
     }
     private func selectRepository(_ path:String) {
-        let root = WorktreePathHelper.canonicalPath(path)
+        let root = WorktreePathHelper.canonicalPath(store.sshRoute?.wrap(path) ?? path)
         let repo = store.repositories.first(where:{ WorktreePathHelper.canonicalPath($0.path) == root })
             ?? SavedRepository(name:(root as NSString).lastPathComponent,path:root,groupId:nil)
         if !store.repositories.contains(where:{ $0.id == repo.id }) {
@@ -80,6 +83,34 @@ public final class LinvellGitHost: NSView {
         store.saveCatalog()
     }
 
+    private static let remoteStores = NSMapTable<NSString,AppStore>.strongToWeakObjects()
+    public convenience init(repository:GitRepository,language:String,sessionID:UUID? = nil) {
+        guard let remote = repository.remote else { preconditionFailure() }
+        let key = remote.host as NSString
+        let store:AppStore
+        if let existing = Self.remoteStores.object(forKey:key) { store = existing }
+        else {
+            let route = SSHGitRoute(repository,remote:remote)
+            let name = SHA256.hash(data:Data(remote.host.utf8)).map { String(format:"%02x",$0) }.joined()
+            let base = Bundle.main.executableURL?.lastPathComponent == "xctest"
+                ? FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+                : RepoStorePersistence.shared.baseDirectory.appendingPathComponent("SSH/"+name)
+            store = AppStore(persistence:RepoStorePersistence(baseDirectory:base,route:route))
+            Self.remoteStores.setObject(store,forKey:key)
+        }
+        store.refreshSystemLanguage(AppLanguage(rawValue:language) ?? .systemDefault())
+        self.init(path:repository.usesCustomExecutor ? repository.directory : nil,store:store,sessionID:sessionID)
+        guard !repository.usesCustomExecutor,let route = store.sshRoute else { return }
+        Task { [weak self] in
+            let result = try? await GitRunner.shared.run(args:["rev-parse","--show-toplevel"],in:route.wrap(repository.directory))
+            guard let self,self.session.host === self else { return }
+            let path = result?.stdout.trimmingCharacters(in:.newlines)
+            if let path,path.hasPrefix("/") { self.selectRepository(path) }
+            else { self.selectRepository(repository.directory) }
+            self.session.resolvingRepository = false
+        }
+    }
+
     public convenience init(path: String?,sessionID: UUID? = nil) {
         self.init(path:path,store:Self.shared,sessionID:sessionID)
     }
@@ -97,7 +128,8 @@ public final class LinvellGitHost: NSView {
         super.init(frame:.zero)
         session.host = self
         store.activeWindowId = session.id
-        if let path { selectRepository(path) }
+        if path == nil && store.sshRoute != nil { session.resolvingRepository = true }
+        else if let path { selectRepository(path) }
         else { session.selectedDestination = .dashboard }
         let view = NSHostingView(rootView: EmbeddedWorkspace(store:store,session:session))
         view.sizingOptions = []
@@ -109,7 +141,7 @@ public final class LinvellGitHost: NSView {
 
     public var selectedPath: String? {
         guard case let .repository(id) = session.selectedDestination else { return nil }
-        return store.repositories.first { $0.id == id }?.path
+        return store.repositories.first { $0.id == id }.map { SSHGitRoute.path($0.path) }
     }
     private var model: RepositoryWorkspaceModel? {
         guard case let .repository(id) = session.selectedDestination,
@@ -133,6 +165,7 @@ public final class LinvellGitHost: NSView {
         editorBusy = false
         onCommand = nil
         sidebarView.removeFromSuperview()
+        session.resolvingRepository = false
         session.host = nil
         store.releaseEditor(session)
     }
@@ -151,7 +184,8 @@ private struct EmbeddedWorkspace: View {
     var sidebar = false
     var body: some View {
         Group {
-            if sidebar { SidebarView() }
+            if session.resolvingRepository { ProgressView().frame(maxWidth:.infinity,maxHeight:.infinity) }
+            else if sidebar { SidebarView() }
             else { MainView(session:session) }
         }
         .disabled(session.editorBusy && sidebar)
@@ -174,7 +208,7 @@ extension AppStore {
             unregisterSecondarySession(id)
             return
         }
-        open(repo.path,id)
+        open(SSHGitRoute.path(repo.path),id)
     }
 
     func presentSettings() { activeSession.showSettings = true }

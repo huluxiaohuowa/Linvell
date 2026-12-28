@@ -3,7 +3,7 @@ import LinvellCore
 
 extension WorkspaceController {
     var reviewScope: (project: String,host: String?)? {
-        if let path = displayedGitHost?.selectedPath { return (path,nil) }
+        if let path = displayedGitHost?.selectedPath { return (path,remoteConnection?.host) }
         if let remoteConnection { return (remoteDirectory,remoteConnection.host) }
         return root.map { ($0.url.path,nil) }
     }

@@ -183,6 +183,7 @@ enum GitService {
     // MARK: - Repository Detection & Summary
 
     static func isGitRepository(at path: String) -> Bool {
+        if SSHGitRoute.matches(path) { return SSHGitRoute.route(path) != nil }
         var isDir: ObjCBool = false
         guard FileManager.default.fileExists(atPath: path, isDirectory: &isDir), isDir.boolValue else {
             return false
@@ -193,6 +194,7 @@ enum GitService {
 
     /// Resolves the actual `.git` directory path, including Git worktrees and submodules where `.git` is a pointer file.
     static func resolveGitDirectory(at path: String) -> String? {
+        if SSHGitRoute.matches(path) { return nil }
         let gitPath = (path as NSString).appendingPathComponent(".git")
         var isDir: ObjCBool = false
         guard FileManager.default.fileExists(atPath: gitPath, isDirectory: &isDir) else {
@@ -276,6 +278,7 @@ enum GitService {
             let lastCommit = try await lastCommitResult
             let remote = try await remoteResult
 
+            if !status.succeeded && SSHGitRoute.matches(path) { return (.missing,[]) }
             let parsed = status.succeeded ? parsePorcelainV2Status(status.stdout) : ParsedPorcelainStatus()
             var staged = 0
             var unstaged = 0
@@ -369,15 +372,9 @@ enum GitService {
     static func diffUntracked(at path: String, filePath: String) -> [DiffFile] {
         let fullURL = URL(fileURLWithPath: path).appendingPathComponent(filePath)
         let maxBytes = 512 * 1024
-        guard let handle = try? FileHandle(forReadingFrom: fullURL) else {
-            return []
-        }
-        defer { try? handle.close() }
-
-        let fileSize = (try? FileManager.default.attributesOfItem(atPath: fullURL.path)[.size] as? Int) ?? 0
-        guard let data = try? handle.read(upToCount: maxBytes) else {
-            return []
-        }
+        guard let preview = try? SSHGitRoute.fileData(fullURL,root:path,limit:maxBytes+1) else { return [] }
+        let fileSize = preview.count
+        let data = preview.prefix(maxBytes)
         if data.prefix(4096).contains(0) {
             return [DiffFile(
                 oldPath: nil,
@@ -503,9 +500,7 @@ enum GitService {
                 var sections: [String] = []
                 for file in untrackedFiles {
                     let fullURL = URL(fileURLWithPath: path).appendingPathComponent(file.path)
-                    guard let handle = try? FileHandle(forReadingFrom: fullURL) else { continue }
-                    defer { try? handle.close() }
-                    guard let data = try? handle.read(upToCount: min(64 * 1024, perFileLimit * 4)) else { continue }
+                    guard let data = try? SSHGitRoute.fileData(fullURL,root:path,limit:min(64 * 1024, perFileLimit * 4)) else { continue }
                     if data.prefix(4096).contains(0) { continue }
                     let content = String(data: data, encoding: .utf8) ?? String(decoding: data, as: UTF8.self)
                     var lines = content.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
@@ -553,9 +548,7 @@ enum GitService {
                 var sections: [String] = []
                 for file in untrackedFiles {
                     let fullURL = URL(fileURLWithPath: path).appendingPathComponent(file.path)
-                    guard let handle = try? FileHandle(forReadingFrom: fullURL) else { continue }
-                    defer { try? handle.close() }
-                    guard let data = try? handle.read(upToCount: maxFileBytes) else { continue }
+                    guard let data = try? SSHGitRoute.fileData(fullURL,root:path,limit:maxFileBytes) else { continue }
                     if data.prefix(4096).contains(0) { continue }
                     let content = String(data: data, encoding: .utf8) ?? String(decoding: data, as: UTF8.self)
                     var lines = content.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
@@ -617,7 +610,11 @@ enum GitService {
     static func discardFile(at path: String, file: GitFileChange) async throws {
         if file.isUntracked {
             let fullURL = URL(fileURLWithPath: path).appendingPathComponent(file.path)
-            if FileManager.default.fileExists(atPath: fullURL.path) {
+            if let route = SSHGitRoute.route(path) {
+                _ = try await Task.detached {
+                    try route.remote.trashItem(at:SSHGitRoute.path(fullURL.path),in:SSHGitRoute.path(path))
+                }.value
+            } else if FileManager.default.fileExists(atPath: fullURL.path) {
                 try FileManager.default.trashItem(at: fullURL, resultingItemURL: nil)
             }
         } else {
@@ -713,20 +710,16 @@ enum GitService {
         }
 
         // Prevent partial --only commits during an active merge resolution.
-        if let gitDir = resolveGitDirectory(at: path) {
-            let mergeHeadPath = (gitDir as NSString).appendingPathComponent("MERGE_HEAD")
-            if FileManager.default.fileExists(atPath: mergeHeadPath) {
-                throw GitError.commandFailed(
-                    args: ["commit"],
-                    exitCode: 1,
-                    stderr: L10n.t(
-                        "合并冲突解决阶段不支持按变更列表部分提交，请切换到「暂存区」完整提交。",
-                        "Partial changelist commit is not supported during a merge. Please switch to Staging to complete the merge commit."
-                    )
+        if await currentOperation(at:path)?.kind == .merge {
+            throw GitError.commandFailed(
+                args: ["commit"],
+                exitCode: 1,
+                stderr: L10n.t(
+                    "合并冲突解决阶段不支持按变更列表部分提交，请切换到「暂存区」完整提交。",
+                    "Partial changelist commit is not supported during a merge. Please switch to Staging to complete the merge commit."
                 )
-            }
+            )
         }
-
         let current = try await workingChanges(at: path)
         let selectedPaths = Set(files.map(\.path))
         let liveFiles = current.changes.filter { selectedPaths.contains($0.path) }
@@ -752,7 +745,10 @@ enum GitService {
             let removed = renamed ? file.oldPath : (deleted ? file.path : nil)
             if let removed {
                 let absolute = (path as NSString).appendingPathComponent(removed)
-                if (try? FileManager.default.attributesOfItem(atPath: absolute)) != nil {
+                let occupied:Bool
+                if let route = SSHGitRoute.route(path) { occupied = try await route.exists(URL(fileURLWithPath:absolute)) }
+                else { occupied = (try? FileManager.default.attributesOfItem(atPath:absolute)) != nil }
+                if occupied {
                     throw GitError.commandFailed(args: ["commit"], exitCode: 1, stderr: L10n.t(
                         "原路径已被占用：\(removed)。请先移走同名文件，或在暂存区确认提交范围。",
                         "The original path \(removed) is occupied. Move it aside or review the commit in Staging."
@@ -1306,7 +1302,7 @@ enum GitService {
 
     static func cloneRepository(url: String, destinationParent: String, folderName: String?) async throws -> String {
         let cleanURL = url.trimmingCharacters(in: .whitespacesAndNewlines)
-        var args = ["clone", cleanURL]
+        var args = ["clone", "--", cleanURL]
         let targetName: String
         if let folderName, !folderName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             targetName = folderName.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1366,12 +1362,14 @@ enum GitService {
         var prunableReason: String?
 
         func flushCurrent() {
-            guard let rawPath = entryPath, !rawPath.isEmpty else { return }
-            let standardizedPath = URL(fileURLWithPath: rawPath).standardizedFileURL.path
+            guard let originalPath = entryPath, !originalPath.isEmpty else { return }
+            let route = SSHGitRoute.route(currentRepoPath)
+            let rawPath = route?.wrap(originalPath) ?? originalPath
+            let standardizedPath = route == nil ? URL(fileURLWithPath: rawPath).standardizedFileURL.path : rawPath
             let canonicalEntry = WorktreePathHelper.canonicalPath(rawPath)
             let isMain = results.isEmpty
             let isCurrent = (canonicalEntry == canonicalCurrent)
-            let exists = existsCheck?(rawPath) ?? FileManager.default.fileExists(atPath: rawPath)
+            let exists = existsCheck?(rawPath) ?? (route == nil ? FileManager.default.fileExists(atPath: rawPath) : !isPrunable)
 
             results.append(GitWorktree(
                 path: standardizedPath,
@@ -1534,21 +1532,33 @@ enum GitService {
 
     // MARK: - Conflict Resolution & In-Progress Operations
 
-    static func operationInProgress(at path: String) -> GitOperationInProgress? {
-        guard let gitDir = resolveGitDirectory(at: path) else { return nil }
-        let fm = FileManager.default
+    static func currentOperation(at path:String) async -> GitOperationInProgress? {
+        guard let route = SSHGitRoute.route(path) else { return operationInProgress(at:path) }
+        guard !route.repository.usesCustomExecutor else { return nil }
+        let states = await Task.detached {
+            try? route.remote.request("git-state",path:SSHGitRoute.path(path)).fileStates
+        }.value
+        guard let states else { return nil }
+        return operationInProgress(at:path,states:states)
+    }
 
-        func readTrimmed(_ relativePath: String) -> String? {
-            let filePath = (gitDir as NSString).appendingPathComponent(relativePath)
-            guard let text = try? String(contentsOfFile: filePath, encoding: .utf8) else { return nil }
-            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            return trimmed.isEmpty ? nil : trimmed
+    static func operationInProgress(at path: String,states:[String:String]? = nil) -> GitOperationInProgress? {
+        guard let gitDir = states == nil ? resolveGitDirectory(at:path) : "/" else { return nil }
+        func exists(_ file:String) -> Bool {
+            if let states { return states[String(file.dropFirst())] != nil }
+            return FileManager.default.fileExists(atPath:file)
+        }
+        func readTrimmed(_ relativePath:String) -> String? {
+            let file = (gitDir as NSString).appendingPathComponent(relativePath)
+            let text = states == nil ? try? String(contentsOfFile:file,encoding:.utf8) : states?[relativePath]
+            guard let trimmed = text?.trimmingCharacters(in:.whitespacesAndNewlines),!trimmed.isEmpty else { return nil }
+            return trimmed
         }
 
         let rebaseMerge = (gitDir as NSString).appendingPathComponent("rebase-merge")
         let rebaseApply = (gitDir as NSString).appendingPathComponent("rebase-apply")
-        if fm.fileExists(atPath: rebaseMerge) || fm.fileExists(atPath: rebaseApply) {
-            let folder = fm.fileExists(atPath: rebaseMerge) ? "rebase-merge" : "rebase-apply"
+        if exists(rebaseMerge) || exists(rebaseApply) {
+            let folder = exists(rebaseMerge) ? "rebase-merge" : "rebase-apply"
             let headName = readTrimmed("\(folder)/head-name")?.replacingOccurrences(of: "refs/heads/", with: "")
             let msgNum = readTrimmed("\(folder)/msgnum")
             let endNum = readTrimmed("\(folder)/end")
@@ -1560,7 +1570,7 @@ enum GitService {
             } else {
                 label = headName
             }
-            let isPausedForEdit = fm.fileExists(atPath: (gitDir as NSString).appendingPathComponent("rebase-merge/stopped-sha"))
+            let isPausedForEdit = exists((gitDir as NSString).appendingPathComponent("rebase-merge/stopped-sha"))
             return GitOperationInProgress(
                 kind: .rebase,
                 sourceLabel: label,
@@ -1570,7 +1580,7 @@ enum GitService {
         }
 
         let mergeHead = (gitDir as NSString).appendingPathComponent("MERGE_HEAD")
-        if fm.fileExists(atPath: mergeHead) {
+        if exists(mergeHead) {
             let mergeMsg = readTrimmed("MERGE_MSG")
             let source: String? = mergeMsg.flatMap { msg in
                 let firstLine = msg.components(separatedBy: .newlines).first ?? ""
@@ -1587,7 +1597,7 @@ enum GitService {
         }
 
         let cherryPickHead = (gitDir as NSString).appendingPathComponent("CHERRY_PICK_HEAD")
-        if fm.fileExists(atPath: cherryPickHead) {
+        if exists(cherryPickHead) {
             let hash = readTrimmed("CHERRY_PICK_HEAD").map { String($0.prefix(7)) }
             return GitOperationInProgress(
                 kind: .cherryPick,
@@ -1597,7 +1607,7 @@ enum GitService {
         }
 
         let revertHead = (gitDir as NSString).appendingPathComponent("REVERT_HEAD")
-        if fm.fileExists(atPath: revertHead) {
+        if exists(revertHead) {
             let hash = readTrimmed("REVERT_HEAD").map { String($0.prefix(7)) }
             return GitOperationInProgress(
                 kind: .revert,
@@ -1625,6 +1635,11 @@ enum GitService {
 
     static func saveResolvedFileAndStage(at path: String, filePath: String, content: String) async throws {
         let fullURL = URL(fileURLWithPath: path).appendingPathComponent(filePath)
+        if let route = SSHGitRoute.route(path) {
+            try await route.save(Data(content.utf8),at:fullURL,root:path)
+            try await GitRunner.shared.run(args:["add","--",filePath],in:path)
+            return
+        }
         let parent = fullURL.deletingLastPathComponent()
         if !FileManager.default.fileExists(atPath: parent.path) {
             try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
@@ -2075,7 +2090,7 @@ enum GitService {
             rawDiff = result.stdout
         } else {
             let workingURL = URL(fileURLWithPath: path).appendingPathComponent(filePath)
-            if FileManager.default.fileExists(atPath: workingURL.path) {
+            if try await SSHGitRoute.route(path)?.exists(workingURL) ?? FileManager.default.fileExists(atPath:workingURL.path) {
                 let direct = try await GitRunner.shared.run(
                     args: ["diff", "--no-color", "--unified=3", "\(oldRevision):\(sourcePath)", "--", filePath],
                     in: path,
@@ -2121,6 +2136,10 @@ enum GitService {
         } else {
             let data = try await fileContentData(at: path, revision: revision, filePath: filePath)
             let destURL = URL(fileURLWithPath: path).appendingPathComponent(resolvedTarget)
+            if let route = SSHGitRoute.route(path) {
+                try await route.save(data,at:destURL,root:path)
+                return
+            }
             let parent = destURL.deletingLastPathComponent()
             if !FileManager.default.fileExists(atPath: parent.path) {
                 try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)

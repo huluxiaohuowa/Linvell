@@ -33,6 +33,7 @@ struct GitWorktree: Identifiable, Hashable, Sendable {
     var directoryName: String { (path as NSString).lastPathComponent }
 
     var abbreviatedPath: String {
+        if SSHGitRoute.matches(path) { return SSHGitRoute.display(path) }
         let home = NSHomeDirectory()
         if path.hasPrefix(home) {
             return "~" + path.dropFirst(home.count)
@@ -58,6 +59,7 @@ enum WorktreePathHelper {
     /// Canonical path resolving symlinks (e.g. `/var` -> `/private/var`, `/tmp` -> `/private/tmp`)
     /// and removing trailing slashes (except root `/`).
     static func canonicalPath(_ raw: String) -> String {
+        if SSHGitRoute.matches(raw) { return raw }
         var result = URL(fileURLWithPath: raw).resolvingSymlinksInPath().standardizedFileURL.path
         while result.hasSuffix("/") && result.count > 1 {
             result.removeLast()

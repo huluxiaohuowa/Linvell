@@ -340,7 +340,7 @@ struct SidebarView: View {
                     let ungrouped = filteredRepos(store.topLevelRepositories.filter { $0.groupId == nil && !$0.isPinned })
                     if !ungrouped.isEmpty || !store.groups.isEmpty {
                         sectionHeader(
-                            store.groups.isEmpty ? lang.t("本地仓库", "Repositories") : lang.t("未分组", "Ungrouped"),
+                            store.groups.isEmpty ? (store.sshRoute?.remote.host ?? lang.t("本地仓库", "Repositories")) : lang.t("未分组", "Ungrouped"),
                             count: ungrouped.count,
                             isDropTargeted: dropTargetUngrouped
                         )
@@ -366,7 +366,7 @@ struct SidebarView: View {
                             Text(lang.t("还没有仓库", "No Repositories"))
                                 .font(.system(size: 12, weight: .medium))
                                 .foregroundStyle(.secondary)
-                            if SourcetreeImporter.canImport() {
+                            if store.sshRoute == nil && SourcetreeImporter.canImport() {
                                 Button(lang.t("一键导入 Sourcetree", "Import from Sourcetree")) {
                                     store.showSourcetreeImportSheet = true
                                 }
@@ -657,7 +657,7 @@ struct SidebarView: View {
                         store.resetRepositoryIcon(for: repo.id)
                     }
                 }
-                Button(lang.t("在 Finder 中显示", "Reveal in Finder"), systemImage: "folder") {
+                Button(store.sshRoute == nil ? lang.t("在 Finder 中显示", "Reveal in Finder") : lang.t("打开远程目录","Open Remote Folder"), systemImage: "folder") {
                     store.openInFinder(repo)
                 }
                 RepositoryExternalAppActions(store: store, path: repo.path)
@@ -751,7 +751,7 @@ struct SidebarView: View {
                 store.presentWindow(newId)
             }
             Divider()
-            Button(lang.t("在 Finder 中显示", "Reveal in Finder"), systemImage: "folder") {
+            Button(store.sshRoute == nil ? lang.t("在 Finder 中显示", "Reveal in Finder") : lang.t("打开远程目录","Open Remote Folder"), systemImage: "folder") {
                 store.openInFinder(child)
             }
             RepositoryExternalAppActions(store: store, path: child.path)
@@ -793,7 +793,7 @@ private struct AddRepoPopoverContent: View {
                 .padding(.top, 4)
                 .padding(.bottom, 2)
 
-            popoverRow(title: lang.t("添加已有本地仓库", "Add Existing Local Repository"), subtitle: lang.t("选择一个或多个 .git 目录", "Select one or more .git directories"), icon: "folder.badge.plus", tint: GitXTheme.editor.accent) {
+            popoverRow(title: store.sshRoute == nil ? lang.t("添加已有本地仓库", "Add Existing Local Repository") : lang.t("添加 SSH 仓库","Add SSH Repository"), subtitle: store.sshRoute?.remote.host ?? lang.t("选择一个或多个 .git 目录", "Select one or more .git directories"), icon: "folder.badge.plus", tint: GitXTheme.editor.accent) {
                 isPresented = false
                 store.addLocalRepositoryPanel()
             }
@@ -808,11 +808,11 @@ private struct AddRepoPopoverContent: View {
 
             Divider().padding(.vertical, 4).padding(.horizontal, 8)
 
-            popoverRow(title: lang.t("扫描文件夹批量导入", "Scan Folder to Import"), subtitle: lang.t("自动发现多层级本地仓库", "Discover nested local repos"), icon: "doc.text.magnifyingglass", tint: Color(hex: 0xF29F3D)) {
+            popoverRow(title: lang.t("扫描文件夹批量导入", "Scan Folder to Import"), subtitle: lang.t("自动发现多层级仓库", "Discover nested repositories"), icon: "doc.text.magnifyingglass", tint: Color(hex: 0xF29F3D)) {
                 isPresented = false
                 store.showScanSheet = true
             }
-            if SourcetreeImporter.canImport() {
+            if store.sshRoute == nil && SourcetreeImporter.canImport() {
                 popoverRow(title: lang.t("从 Sourcetree 导入", "Import from Sourcetree"), subtitle: lang.t("保留原有分组与项目清单", "Keep original groups and repos"), icon: "square.and.arrow.down.on.square.fill", tint: Color(hex: 0x8A63F2)) {
                     isPresented = false
                     store.showSourcetreeImportSheet = true

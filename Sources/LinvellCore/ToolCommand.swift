@@ -14,14 +14,14 @@ public enum ToolCommand {
         let folders = (ProcessInfo.processInfo.environment["PATH"] ?? "/usr/bin:/bin").split(separator:":").map(String.init)+["/opt/homebrew/bin","/usr/local/bin","/usr/bin","/bin"]
         return folders.map { URL(fileURLWithPath:$0).appendingPathComponent(name) }.first { FileManager.default.isExecutableFile(atPath:$0.path) }
     }
-    public static func run(_ executable: URL,arguments: [String],directory: URL?,timeout: TimeInterval = 12,environment overrides: [String:String] = [:],input: Data? = nil,inputFile: URL? = nil,outputFile: URL? = nil,trimOutput: Bool = true,stdoutOnly: Bool = false,maximumOutputBytes: Int = 1024*1024,started: ((Process) -> Void)? = nil) throws -> ToolResult {
+    public static func run(_ executable: URL,arguments: [String],directory: URL?,timeout: TimeInterval = 12,environment overrides: [String:String] = [:],input: Data? = nil,inputFile: URL? = nil,outputFile: URL? = nil,trimOutput: Bool = true,stdoutOnly: Bool = false,maximumOutputBytes: Int = 1024*1024,errorHandle: FileHandle? = nil,started: ((Process) -> Void)? = nil) throws -> ToolResult {
         let output = outputFile ?? FileManager.default.temporaryDirectory.appendingPathComponent("linvell-tool-\(UUID().uuidString)")
         guard FileManager.default.createFile(atPath:output.path,contents:nil,attributes:[.posixPermissions:0o600]) else { throw CocoaError(.fileWriteUnknown) }
         let handle = try FileHandle(forUpdating:output)
         defer { try? handle.close(); if outputFile == nil { try? FileManager.default.removeItem(at:output) } }
         let process = Process(),finished = DispatchSemaphore(value:0)
         process.executableURL = executable; process.arguments = arguments; process.currentDirectoryURL = directory
-        process.standardOutput = handle; process.standardError = stdoutOnly ? FileHandle.nullDevice : handle; process.standardInput = FileHandle.nullDevice
+        process.standardOutput = handle; process.standardError = errorHandle ?? (stdoutOnly ? FileHandle.nullDevice : handle); process.standardInput = FileHandle.nullDevice
         let inputURL = output.appendingPathExtension("input")
         var inputHandle: FileHandle?
         defer { try? inputHandle?.close(); try? FileManager.default.removeItem(at:inputURL) }

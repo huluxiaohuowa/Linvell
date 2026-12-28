@@ -33,7 +33,7 @@ struct GlobalDashboardView: View {
                                     .padding(.vertical, 4)
                                     .background(Color.white.opacity(0.2), in: Capsule())
                             }
-                            Text(store.isBatchFetching ? store.batchProgressText : lang.t("统一掌控全部本地仓库状态、批量同步与年度提交脉络", "Track all local repositories, batch sync, and yearly commit activity"))
+                            Text(store.isBatchFetching ? store.batchProgressText : lang.t("统一掌控全部仓库状态、批量同步与年度提交脉络", "Track all repositories, batch sync, and yearly commit activity"))
                                 .font(.system(size: 12.5, weight: .medium))
                                 .foregroundStyle(.white.opacity(0.84))
                         }
@@ -61,7 +61,7 @@ struct GlobalDashboardView: View {
                                 }
                             }
 
-                            if SourcetreeImporter.canImport() {
+                            if store.sshRoute == nil && SourcetreeImporter.canImport() {
                                 heroActionButton(
                                     title: lang.t("导入 Sourcetree", "Import Sourcetree"),
                                     icon: "square.and.arrow.down.on.square",
@@ -267,14 +267,14 @@ struct GlobalDashboardView: View {
             }
             Text(lang.t("欢迎使用 GitX", "Welcome to GitX"))
                 .font(.system(size: 19, weight: .bold, design: .rounded))
-            Text(lang.t("你可以一键导入 Sourcetree 里现有的项目分组，也可以扫描代码目录或手动添加本地仓库。", "Import your existing Sourcetree groups in one click, scan a code folder, or add local repositories manually."))
+            Text(store.sshRoute?.remote.host ?? lang.t("你可以一键导入 Sourcetree 里现有的项目分组，也可以扫描代码目录或手动添加仓库。", "Import your existing Sourcetree groups in one click, scan a code folder, or add local repositories manually."))
                 .font(.system(size: 13))
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 420)
 
             HStack(spacing: 12) {
-                if SourcetreeImporter.canImport() {
+                if store.sshRoute == nil && SourcetreeImporter.canImport() {
                     Button {
                         store.showSourcetreeImportSheet = true
                     } label: {
@@ -291,7 +291,7 @@ struct GlobalDashboardView: View {
                 Button {
                     store.addLocalRepositoryPanel()
                 } label: {
-                    Label(lang.t("添加本地仓库", "Add Local Repo"), systemImage: "folder.badge.plus")
+                    Label(lang.t("添加仓库", "Add Repository"), systemImage: "folder.badge.plus")
                 }
                 .buttonStyle(GlassSecondaryButtonStyle(size: .large))
             }
@@ -390,7 +390,7 @@ private struct DashboardRepoCardView: View {
                 }
             } else {
                 HStack {
-                    Text(lang.t("本地目录已移动或被删除", "Directory moved or deleted"))
+                    Text(lang.t("目录已移动或被删除", "Directory moved or deleted"))
                         .font(.system(size: 12))
                         .foregroundStyle(Color(hex: 0xD97706))
                     Spacer()
@@ -419,7 +419,7 @@ private struct DashboardRepoCardView: View {
                 }
             }
             Divider()
-            Button(lang.t("在 Finder 中显示", "Reveal in Finder"), systemImage: "folder") {
+            Button(store.sshRoute == nil ? lang.t("在 Finder 中显示", "Reveal in Finder") : lang.t("打开远程目录","Open Remote Folder"), systemImage: "folder") {
                 store.openInFinder(repo)
             }
             RepositoryExternalAppActions(store: store, path: repo.path)
@@ -434,7 +434,7 @@ private struct DashboardRepoCardView: View {
                     quickIcon("arrow.down.circle", help: "Fetch") {
                         Task { await store.fetchSingleRepository(repo) }
                     }
-                    quickIcon("folder", help: "Finder") {
+                    quickIcon("folder", help: store.sshRoute?.remote.host ?? "Finder") {
                         store.openInFinder(repo)
                     }
                     if store.installedRepositoryApps.contains(where: { $0.app == .terminal }) {

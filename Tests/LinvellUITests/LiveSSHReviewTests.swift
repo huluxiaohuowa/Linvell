@@ -4,7 +4,7 @@ import XCTest
 @testable import Linvell
 
 final class LiveSSHReviewTests: XCTestCase {
-    func testWorkspaceUsesRealSSHForFileAndReviewPreview() throws {
+    @MainActor func testWorkspaceUsesRealSSHForFileAndReviewPreview() throws {
         guard let fixture = ProcessInfo.processInfo.environment["LINVELL_SSH_FIXTURE"] else {
             throw XCTSkip("Disposable SSH fixture required")
         }
@@ -21,9 +21,33 @@ final class LiveSSHReviewTests: XCTestCase {
         let workspace = WorkspaceController()
         defer { workspace.window?.orderOut(nil); workspace.gitWorkspaceView?.shutdown() }
         workspace.remoteConnection = remote
-        workspace.remoteDirectory = root
+        let child = "nested-"+UUID().uuidString
+        let subdirectory = root+"/"+child
+        _ = try remote.request("mkdir",path:subdirectory,repositoryRoot:root)
+        defer { _ = try? repo.run(["clean","-fd","--",child]) }
+        workspace.remoteDirectory = subdirectory
         workspace.gitWorkspace()
-        let git = try XCTUnwrap(workspace.gitWorkspaceView)
+        _ = try XCTUnwrap(workspace.gitWorkspaceView)
+        let host = try XCTUnwrap(workspace.displayedGitHost)
+
+        XCTAssertTrue(host.sidebarView.superview === workspace.sidebar)
+        let loadDeadline = Date().addingTimeInterval(15)
+        while (host.currentBranch.isEmpty || host.commitHash == nil),Date() < loadDeadline {
+            RunLoop.current.run(until:Date().addingTimeInterval(0.05))
+        }
+        XCTAssertEqual(host.selectedPath,try repo.run(["rev-parse","--show-toplevel"]).trimmingCharacters(in:.newlines))
+        XCTAssertFalse(host.currentBranch.isEmpty)
+        XCTAssertNotNil(host.commitHash)
+        if let output = ProcessInfo.processInfo.environment["LINVELL_SNAPSHOT_DIR"],let view = workspace.window?.contentView {
+            workspace.window?.orderBack(nil)
+            RunLoop.current.run(until:Date().addingTimeInterval(0.5))
+            view.layoutSubtreeIfNeeded()
+            let bitmap = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in:view.bounds))
+            view.cacheDisplay(in:view.bounds,to:bitmap)
+            try XCTUnwrap(bitmap.representation(using:.png,properties:[:])).write(to:URL(fileURLWithPath:output).appendingPathComponent("workspace-ssh.png"))
+        }
+        let git = try XCTUnwrap(workspace.gitContext(for:host))
+        host.invoke("reviewHunks")
         let deadline = Date().addingTimeInterval(10)
         while git.changes.isEmpty,Date() < deadline { RunLoop.current.run(until:Date().addingTimeInterval(0.02)) }
         XCTAssertTrue(git.changes.contains { $0.path == "ui-preview.txt" })

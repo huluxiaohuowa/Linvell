@@ -10,6 +10,7 @@ struct PersistedRepoCatalog: Codable, Sendable {
 final class RepoStorePersistence: Sendable {
     static let shared = RepoStorePersistence()
 
+    let route: SSHGitRoute?
     let baseDirectory: URL
     var hasCatalog: Bool { FileManager.default.fileExists(atPath:catalogURL.path) }
     private var catalogURL: URL { baseDirectory.appendingPathComponent("repositories.json") }
@@ -17,7 +18,8 @@ final class RepoStorePersistence: Sendable {
     private var iconsDirectory: URL { baseDirectory.appendingPathComponent("repo-icons", isDirectory: true) }
     private var changelistsDirectory: URL { baseDirectory.appendingPathComponent("changelists", isDirectory: true) }
 
-    init(baseDirectory: URL? = nil) {
+    init(baseDirectory: URL? = nil,route:SSHGitRoute? = nil) {
+        self.route = route
         if let baseDirectory {
             self.baseDirectory = baseDirectory
         } else {
@@ -39,8 +41,14 @@ final class RepoStorePersistence: Sendable {
         }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        return (try? decoder.decode(PersistedRepoCatalog.self, from: data))
+        var catalog = (try? decoder.decode(PersistedRepoCatalog.self, from: data))
             ?? PersistedRepoCatalog(groups: [], repositories: [])
+        if let route {
+            for i in catalog.repositories.indices {
+                catalog.repositories[i].path = route.wrap(catalog.repositories[i].path)
+            }
+        }
+        return catalog
     }
 
     func saveCatalog(_ catalog: PersistedRepoCatalog) {
@@ -49,6 +57,12 @@ final class RepoStorePersistence: Sendable {
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
             encoder.dateEncodingStrategy = .iso8601
+            var catalog = catalog
+            if route != nil {
+                for i in catalog.repositories.indices {
+                    catalog.repositories[i].path = SSHGitRoute.path(catalog.repositories[i].path)
+                }
+            }
             let data = try encoder.encode(catalog)
             try data.write(to: catalogURL, options: .atomic)
         } catch {

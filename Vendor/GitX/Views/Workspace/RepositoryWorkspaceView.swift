@@ -59,7 +59,7 @@ struct RepositoryWorkspaceView: View {
                             .foregroundStyle(Color(hex: 0xF59E0B))
                         Text(lang.t("仓库已被移动或已删除", "Repository moved or deleted"))
                             .font(.system(size: 18, weight: .bold, design: .rounded))
-                        Text(repository.path)
+                        Text(SSHGitRoute.display(repository.path))
                             .font(.system(size: 12, design: .monospaced))
                             .foregroundStyle(.secondary)
                         Button(lang.t("从列表移除记录", "Remove from List"), role: .destructive) {
@@ -385,7 +385,7 @@ struct RepositoryWorkspaceView: View {
                             Button {
                                 store.openInFinder(repository)
                             } label: {
-                                Label(lang.t("在 Finder 中显示", "Reveal in Finder"), systemImage: "folder")
+                                Label(store.sshRoute == nil ? lang.t("在 Finder 中显示", "Reveal in Finder") : lang.t("打开远程目录","Open Remote Folder"), systemImage: "folder")
                             }
                             if !store.installedRepositoryApps.isEmpty {
                                 Divider()

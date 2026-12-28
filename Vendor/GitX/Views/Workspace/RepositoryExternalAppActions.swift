@@ -6,7 +6,10 @@ struct RepositoryExternalAppActions: View {
     let path: String
 
     var body: some View {
-        ForEach(store.installedRepositoryApps) { installed in
+        if store.sshRoute != nil {
+            Button(lang.t("打开 SSH 终端","Open SSH Terminal"),systemImage:"terminal") { store.openDirectory(path,in:.terminal) }
+        }
+        ForEach(store.sshRoute == nil ? store.installedRepositoryApps : []) { installed in
             Button {
                 store.openDirectory(path, in: installed.app)
             } label: {
@@ -16,7 +19,11 @@ struct RepositoryExternalAppActions: View {
     }
 
     static func glassEntries(path: String, store: AppStore, lang: AppLanguage) -> [GlassMenuEntry] {
-        store.installedRepositoryApps.map { installed in
+        if store.sshRoute != nil {
+            return [.action(GlassMenuAction(title:lang.t("打开 SSH 终端","Open SSH Terminal"),icon:"terminal",tint:GitXTheme.editor.accent,
+                                           action:{ store.openDirectory(path,in:.terminal) }))]
+        }
+        return store.installedRepositoryApps.map { installed in
             .action(GlassMenuAction(
                 title: installed.app.title(in: lang, applicationURL: installed.url),
                 icon: installed.app.icon,

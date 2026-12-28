@@ -484,8 +484,7 @@ enum ConflictParser {
 
     static func loadFromDisk(repoPath: String, filePath: String) -> ParsedConflictFile {
         let fullURL = URL(fileURLWithPath: repoPath).appendingPathComponent(filePath)
-        guard FileManager.default.fileExists(atPath: fullURL.path),
-              let data = try? Data(contentsOf: fullURL) else {
+        guard let data = try? SSHGitRoute.fileData(fullURL,root:repoPath) else {
             return ParsedConflictFile(
                 path: filePath,
                 lineEnding: "\n",

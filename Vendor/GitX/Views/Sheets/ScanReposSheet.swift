@@ -37,18 +37,20 @@ struct ScanReposSheet: View {
                         .font(.system(size: 12.5, design: .monospaced))
                         .glassInputField(minHeight: 34)
 
-                    Button {
-                        let panel = NSOpenPanel()
-                        panel.canChooseDirectories = true
-                        panel.canChooseFiles = false
-                        if panel.runModal() == .OK, let url = panel.url {
-                            rootPath = url.path
-                            scan()
+                    if store.sshRoute == nil {
+                        Button {
+                            let panel = NSOpenPanel()
+                            panel.canChooseDirectories = true
+                            panel.canChooseFiles = false
+                            if panel.runModal() == .OK, let url = panel.url {
+                                rootPath = url.path
+                                scan()
+                            }
+                        } label: {
+                            Label(lang.t("选择...", "Choose..."), systemImage: "folder")
                         }
-                    } label: {
-                        Label(lang.t("选择...", "Choose..."), systemImage: "folder")
+                        .buttonStyle(GlassSecondaryButtonStyle(size: .regular))
                     }
-                    .buttonStyle(GlassSecondaryButtonStyle(size: .regular))
 
                     Button {
                         scan()
@@ -150,14 +152,22 @@ struct ScanReposSheet: View {
             }
         }
         .frame(width: 600, height: 520)
+        .onAppear { if store.sshRoute != nil { rootPath = store.remoteParent } }
     }
 
     private func scan() {
         isScanning = true
         hasScanned = true
-        let target = rootPath
+        let target = rootPath,route = store.sshRoute
         Task.detached {
-            let found = GitService.scanForRepositories(in: target, maxDepth: 3)
+            let found:[String]
+            if let route {
+                do { found = try route.remote.request("git-scan",path:target).reports?.compactMap { $0.first.map(route.wrap) } ?? [] }
+                catch {
+                    await MainActor.run { store.showToast(error.localizedDescription,isError:true); isScanning = false }
+                    return
+                }
+            } else { found = GitService.scanForRepositories(in:target,maxDepth:3) }
             await MainActor.run {
                 discovered = found
                 let existing = Set(store.repositories.map { URL(fileURLWithPath: $0.path).standardizedFileURL.path })
@@ -210,7 +220,7 @@ struct ImportRepoSelectRow: View {
                             StatusBadgePill(text: existingLabel, tint: .secondary)
                         }
                     }
-                    Text(path)
+                    Text(SSHGitRoute.display(path))
                         .font(.system(size: 10.5, design: .monospaced))
                         .foregroundStyle(.tertiary)
                         .lineLimit(1)

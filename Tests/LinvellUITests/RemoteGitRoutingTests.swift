@@ -4,7 +4,7 @@ import AppKit
 @testable import LinvellCore
 
 final class RemoteGitRoutingTests: XCTestCase {
-    func testGitButtonUsesRemoteRepositoryWithoutOpeningFolderPicker() throws {
+    @MainActor func testGitButtonUsesRemoteRepositoryWithoutOpeningFolderPicker() throws {
         _ = NSApplication.shared
         let workspace = WorkspaceController()
         defer { workspace.window?.orderOut(nil); workspace.recoveryTimer?.invalidate() }
@@ -24,6 +24,18 @@ final class RemoteGitRoutingTests: XCTestCase {
         XCTAssertEqual(git.repository.remote?.host,"example")
         XCTAssertNil(workspace.remoteFolderPicker); XCTAssertNil(workspace.window?.attachedSheet)
         XCTAssertEqual(workspace.activeActivity,2)
+        let host = try XCTUnwrap(workspace.displayedGitHost)
+        defer { git.shutdown() }
+        XCTAssertEqual(host.selectedPath,"/example/project")
+        XCTAssertEqual(workspace.reviewScope?.host,"example")
+        XCTAssertEqual(workspace.sidebarKind,"git")
+        host.openRepositoryPath("/example/project/child")
+        XCTAssertEqual(workspace.gitContext(for:host)?.repository.remote?.host,"example")
+        XCTAssertEqual(workspace.gitContext(for:host)?.repository.directory,"/example/project/child")
+        host.openRepositoryPath("/example/project")
+        XCTAssertTrue(workspace.gitContext(for:host) === git)
+        host.invoke("reviewHunks")
+        XCTAssertEqual(host.activePanel,.review)
         let deadline = Date().addingTimeInterval(5)
         while git.changes.isEmpty,Date() < deadline { RunLoop.current.run(until:Date().addingTimeInterval(0.05)) }
         XCTAssertEqual(git.changes.first?.path,"source.swift")

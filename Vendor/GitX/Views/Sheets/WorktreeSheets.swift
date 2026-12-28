@@ -106,7 +106,9 @@ struct CreateWorktreeSheet: View {
             return lang.t("请指定目标工作树目录", "Please specify a destination directory")
         }
 
-        let canonicalDest = WorktreePathHelper.canonicalPath(trimmedDestination)
+        let route = SSHGitRoute.route(mainRepoPath)
+        if route != nil && !trimmedDestination.hasPrefix("/") { return lang.t("请输入远程绝对路径","Enter an absolute remote path") }
+        let canonicalDest = route?.wrap(trimmedDestination) ?? WorktreePathHelper.canonicalPath(trimmedDestination)
         if model.worktrees.contains(where: { WorktreePathHelper.canonicalPath($0.path) == canonicalDest }) {
             return lang.t("目标路径与现有工作树重叠", "Destination overlaps an existing worktree")
         }
@@ -114,6 +116,7 @@ struct CreateWorktreeSheet: View {
             return lang.t("目标路径不能与主仓库目录相同", "Destination cannot match the main repository directory")
         }
 
+        if route != nil { return nil }
         var isDir: ObjCBool = false
         if FileManager.default.fileExists(atPath: canonicalDest, isDirectory: &isDir) {
             if !isDir.boolValue {
@@ -185,10 +188,10 @@ struct CreateWorktreeSheet: View {
                             .font(.system(size: 12, design: .monospaced))
                             .glassInputField(minHeight: 36)
 
-                            Button(lang.t("浏览...", "Browse...")) {
-                                browseParentDirectory()
+                            if !SSHGitRoute.matches(mainRepoPath) {
+                                Button(lang.t("浏览...", "Browse...")) { browseParentDirectory() }
+                                    .buttonStyle(GlassSecondaryButtonStyle(size: .regular))
                             }
-                            .buttonStyle(GlassSecondaryButtonStyle(size: .regular))
                         }
                     }
 
@@ -196,7 +199,7 @@ struct CreateWorktreeSheet: View {
 
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(lang.t("创建后在 GitX 中打开", "Open in GitX After Creating"))
+                            Text(lang.t("创建后在 Linvell 中打开", "Open in Linvell After Creating"))
                                 .font(.system(size: 12.5, weight: .medium))
                             Text(lang.t("在当前窗口新标签页中立即挂载并打开该工作树", "Attach and open the new worktree as a tab in this window"))
                                 .font(.system(size: 11))
@@ -462,7 +465,7 @@ struct CreateWorktreeSheet: View {
         if label.isEmpty {
             destinationPath = ""
         } else {
-            destinationPath = WorktreePathHelper.suggestedPath(mainRepoPath: mainRepoPath, branchOrLabel: label)
+            destinationPath = SSHGitRoute.path(WorktreePathHelper.suggestedPath(mainRepoPath: mainRepoPath, branchOrLabel: label))
         }
     }
 

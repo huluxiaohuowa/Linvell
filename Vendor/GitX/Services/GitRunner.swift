@@ -95,6 +95,10 @@ actor GitRunner {
         executableOverride: String? = nil,
         extraEnvironment: [String: String] = [:]
     ) async throws -> GitCommandResult {
+        if SSHGitRoute.matches(directory) {
+            let result = try await SSHGitRoute.execute(directory,args,stdinData,allowFailure,extraEnvironment)
+            return GitCommandResult(stdout:String(decoding:result.stdoutData,as:UTF8.self),stderr:result.stderr,exitCode:result.exitCode)
+        }
         guard let executable = executableOverride ?? gitExecutablePath else {
             throw GitError.gitNotFound
         }
@@ -155,7 +159,7 @@ actor GitRunner {
                             exitCode: terminatedProcess.terminationStatus
                         )
                         if executableOverride == nil {
-                            GitCommandJournal.shared.recordLocalCommand(args,directory:directory,started:started,
+                            GitCommandJournal.shared.recordCommand(args,directory:directory,started:started,
                                 exitCode:result.exitCode,bytes:outBox.data.count + errBox.data.count)
                         }
                         if !allowFailure && !result.succeeded {
@@ -212,6 +216,9 @@ actor GitRunner {
         executableOverride: String? = nil,
         extraEnvironment: [String: String] = [:]
     ) async throws -> GitRawCommandResult {
+        if SSHGitRoute.matches(directory) {
+            return try await SSHGitRoute.execute(directory,args,nil,allowFailure,extraEnvironment)
+        }
         guard let executable = executableOverride ?? gitExecutablePath else {
             throw GitError.gitNotFound
         }
@@ -259,7 +266,7 @@ actor GitRunner {
                             exitCode: terminatedProcess.terminationStatus
                         )
                         if executableOverride == nil {
-                            GitCommandJournal.shared.recordLocalCommand(args,directory:directory,started:started,
+                            GitCommandJournal.shared.recordCommand(args,directory:directory,started:started,
                                 exitCode:result.exitCode,bytes:outBox.data.count + errBox.data.count)
                         }
                         if !allowFailure && !result.succeeded {

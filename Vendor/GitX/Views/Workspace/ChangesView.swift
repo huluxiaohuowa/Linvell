@@ -1721,6 +1721,7 @@ private struct ChangeFileRowView: View {
 }
 
 private struct ChangeListFileRowView: View {
+    @Environment(AppStore.self) private var store
     let file: GitFileChange
     let kind: GitChangeKind
     let kindColor: Color
@@ -1916,7 +1917,7 @@ private struct ChangeListFileRowView: View {
         )))
 
         entries.append(.action(GlassMenuAction(
-            title: lang.t("在 Finder 中显示", "Reveal in Finder"),
+            title: store.sshRoute == nil ? lang.t("在 Finder 中显示", "Reveal in Finder") : lang.t("打开远程文件","Open Remote File"),
             icon: "folder",
             tint: Color(hex: 0x32B5AD),
             action: onRevealInFinder

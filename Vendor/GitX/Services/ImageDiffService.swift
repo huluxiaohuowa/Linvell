@@ -61,6 +61,11 @@ enum ImageDiffService {
         switch ref {
         case .workingTree:
             let fullURL = URL(fileURLWithPath: repoPath).appendingPathComponent(filePath)
+            if SSHGitRoute.matches(repoPath) {
+                guard let data = await Task.detached(operation:{ try? SSHGitRoute.fileData(fullURL,root:repoPath) }).value else { return .absent }
+                if !forceLoad && data.count > maxAutoBytes { return .tooLarge(byteSize:Int64(data.count)) }
+                return await decodeOutcome(from:data,maxPixelDimension:maxPixelDimension)
+            }
             guard FileManager.default.fileExists(atPath: fullURL.path) else { return .absent }
             let fileSize = ((try? FileManager.default.attributesOfItem(atPath: fullURL.path)[.size]) as? NSNumber)?.int64Value ?? 0
             if !forceLoad && fileSize > maxAutoBytes {

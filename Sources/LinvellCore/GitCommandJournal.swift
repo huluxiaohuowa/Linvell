@@ -32,7 +32,7 @@ public final class GitCommandJournal: @unchecked Sendable {
     private var records: [String:[Entry]] = [:]
 
     /// Embedded Git actions may include user-supplied configuration. Keep only the verb.
-    package func recordLocalCommand(_ arguments: [String],directory: String,started: Date,exitCode: Int32,bytes: Int) {
+    package func recordCommand(_ arguments: [String],directory: String,started: Date,exitCode: Int32,bytes: Int,host: String = "local") {
         let reads: Set<String> = ["diff","log","show","status","rev-list","rev-parse","ls-files","ls-tree","cat-file","merge-base","hash-object","show-ref","for-each-ref","check-ref-format","blame","shortlog","check-ignore","ls-remote"]
         let writes: Set<String> = ["add","branch","checkout","clone","commit","fetch","merge","pull","push","restore","stash","switch","tag","worktree","config","update-ref","apply","rm","read-tree","remote","merge-tree","reset","rebase","revert","cherry-pick","init","mv","clean","reflog","submodule","update-index"]
         let verb = arguments.first { reads.contains($0) || writes.contains($0) } ?? "operation"
@@ -41,7 +41,7 @@ public final class GitCommandJournal: @unchecked Sendable {
         entry.readOnly = reads.contains(verb)
         entry.exitCode = exitCode
         entry.outputBytes = bytes
-        append(entry,scope:"local\0"+directory)
+        append(entry,scope:host+"\0"+directory)
     }
 
     func append(_ entry: Entry,scope: String) {

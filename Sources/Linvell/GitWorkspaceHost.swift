@@ -32,15 +32,21 @@ extension GitWorkspace {
     }
 
     func installGitHost(sessionID:UUID?) {
-        guard repository.remote == nil,gitHost == nil else { return }
-        Self.prepareGitCatalog()
-        var root = repository.root.standardizedFileURL
-        while !FileManager.default.fileExists(atPath:root.appendingPathComponent(".git").path) {
-            let parent = root.deletingLastPathComponent()
-            guard parent.path != root.path else { break }
-            root = parent
+        guard gitHost == nil else { return }
+        let host:LinvellGitHost
+        if repository.remote != nil {
+            Self.updateGitPalette()
+            host = LinvellGitHost(repository:repository,language:L.language,sessionID:sessionID)
+        } else {
+            Self.prepareGitCatalog()
+            var root = repository.root.standardizedFileURL
+            while !FileManager.default.fileExists(atPath:root.appendingPathComponent(".git").path) {
+                let parent = root.deletingLastPathComponent()
+                guard parent.path != root.path else { break }
+                root = parent
+            }
+            host = LinvellGitHost(path:root.path == "/" ? nil : root.path,sessionID:sessionID)
         }
-        let host = LinvellGitHost(path:root.path == "/" ? nil : root.path,sessionID:sessionID)
         host.onOpen = onOpen
         host.canRelocate = onCanRemoveWorktree
         host.didRelocate = onWorktreeRelocated
@@ -73,9 +79,17 @@ extension WorkspaceController {
             guard let self else { return }
             if self.sidebarKind == "git" { self.toggleSidebar() } else { self.showSidebar("git") }
         }
+        let connection = remoteConnection
+        host.onRemoteDirectory = { [weak self] path,terminal in
+            guard let self,let connection else { return }
+            if terminal { self.openRemoteGitShell(path) }
+            else if self.remoteDirectory == path { self.showSidebar("files") }
+            else { (NSApp.delegate as? AppDelegate)?.newWorkspace().connectToSSH(connection.host,folder:path) }
+        }
         host.onNewEditor = { path,id in
             guard let target = (NSApp.delegate as? AppDelegate)?.newWorkspace() else { return }
-            target.setProject(URL(fileURLWithPath:path,isDirectory:true))
+            if let connection { target.connectToSSH(connection.host,folder:path) }
+            else { target.setProject(URL(fileURLWithPath:path,isDirectory:true)) }
             target.openGitWorkspace(sessionID:id)
         }
         showSidebar("git")
@@ -85,10 +99,10 @@ extension WorkspaceController {
     // another worktree, or a repository opened from the project-free dashboard.
     func gitContext(for host:LinvellGitHost) -> GitWorkspace? {
         guard let path = host.selectedPath else { return nil }
-        let url = URL(fileURLWithPath:path).resolvingSymlinksInPath()
+        let url = remoteConnection == nil ? URL(fileURLWithPath:path).resolvingSymlinksInPath() : URL(fileURLWithPath:path,isDirectory:true)
         let git:GitWorkspace
         if let primary = gitWorkspaceView,primary.gitHost === host,
-           primary.repository.root.resolvingSymlinksInPath().path == url.path {
+           (remoteConnection == nil ? primary.repository.root.resolvingSymlinksInPath().path : primary.repository.directory) == path {
             git = primary
         } else if let existing = selectedGitTools,existing.panelHost === host,
                   existing.workspaceDirectory == url.path {
@@ -97,7 +111,7 @@ extension WorkspaceController {
             guard selectedGitTools?.running != true else { return nil }
             selectedGitTools?.shutdown()
             selectedGitTools?.removeFromSuperview()
-            let repo = GitRepository(root:url)
+            let repo = remoteConnection.map { gitRepositoryFactory($0,path) } ?? GitRepository(root:url)
             git = GitWorkspace(repository:repo,embedded:true)
             configureGit(git,repository:repo)
             git.panelHost = host
@@ -106,8 +120,8 @@ extension WorkspaceController {
             git.isHidden = true
             host.addSubview(git)
         }
-        git.onOpenRepository = { [weak host] child in host?.openLocalRepository(child.directory) }
-        git.onOpenWorktree = { [weak host] path in host?.openLocalRepository(path) }
+        git.onOpenRepository = { [weak host] child in host?.openRepositoryPath(child.directory) }
+        git.onOpenWorktree = { [weak host] path in host?.openRepositoryPath(path) }
         return git
     }
 

@@ -139,8 +139,9 @@ public struct SSHRemote {
         guard let destination = result.path else { throw GitError.command("The remote Trash move was not acknowledged.") }
         return destination
     }
-    public static func gitCommand(_ arguments: [String],directory: String) -> String {
-        let command = (directory == "~" ? "cd && " : "")+"exec env GIT_TERMINAL_PROMPT=0 GIT_OPTIONAL_LOCKS=0 git "+GitRepository.arguments(directory:directory == "~" ? "." : directory,arguments:arguments).map(quote).joined(separator:" ")
+    public static func gitCommand(_ arguments: [String],directory: String,sequenceEditor: String? = nil) -> String {
+        let editor = sequenceEditor.map { "GIT_SEQUENCE_EDITOR="+quote($0)+" " } ?? ""
+        let command = (directory == "~" ? "cd && " : "")+"exec env GIT_TERMINAL_PROMPT=0 GIT_OPTIONAL_LOCKS=0 GIT_EDITOR=true "+editor+"git "+GitRepository.arguments(directory:directory == "~" ? "." : directory,arguments:arguments).map(quote).joined(separator:" ")
         return "/bin/sh -c "+quote(command)
     }
     public func git(_ arguments: [String],directory: String,input: Data? = nil,timeout: TimeInterval = 30) throws -> String {
@@ -394,6 +395,33 @@ try:
                 except OSError: continue
             latest=max(latest,modified)
         reply=dict(digest=str(latest))
+    elif op=='git-state':
+        import subprocess
+        gitdir=os.fsdecode(subprocess.check_output(['git','-C',path,'rev-parse','--absolute-git-dir'])).rstrip('\n')
+        states={}
+        for name in ('MERGE_HEAD','MERGE_MSG','CHERRY_PICK_HEAD','REVERT_HEAD','rebase-merge','rebase-apply'):
+            target=os.path.join(gitdir,name)
+            if not os.path.exists(target): continue
+            if os.path.isdir(target):
+                states[name]=''
+                for item in ('stopped-sha','msgnum','end','head-name'):
+                    filename=os.path.join(target,item)
+                    if os.path.isfile(filename):
+                        with open(filename,'rb') as f: states[name+'/'+item]=f.read(4096).decode(errors='replace')
+            elif os.path.isfile(target):
+                with open(target,'rb') as f: states[name]=f.read(65536).decode(errors='replace')
+        reply=dict(fileStates=states)
+    elif op=='git-scan':
+        found=[]
+        for folder,dirs,files in os.walk(path):
+            if '.git' in dirs or '.git' in files:
+                found.append([folder])
+                if len(found)>=1000: break
+            depth=0 if folder==path else len(os.path.relpath(folder,path).split(os.sep))
+            dirs[:]=[d for d in dirs if not d.startswith('.') and d not in ('node_modules','build','target','vendor')] if depth<3 else []
+        reply=dict(reports=found)
+    elif op=='git-exists':
+        reply=dict(digest='1' if os.path.lexists(path) else '0')
     elif op=='git-activity':
         import subprocess
         values=[]
@@ -572,8 +600,10 @@ try:
         reply=dict(path=path,tasks=tasks,tools=tools)
     elif op=='create':
         if req.get('repositoryRoot'): path=new_workspace_item(path,req['repositoryRoot'])
-        with open(path,'xb') as f: pass
-        reply=dict(path=path,digest=digest(b''))
+        data=base64.b64decode(req.get('content',''),validate=True)
+        if len(data)>16*1024*1024: raise ValueError('Remote file exceeds 16 MiB.')
+        with open(path,'xb') as f: f.write(data)
+        reply=dict(path=path,digest=digest(data))
     elif op=='review-blob':
         import subprocess,re
         spec=req.get('digest','')
@@ -617,7 +647,7 @@ try:
         finally:
             if fd is not None: os.close(fd)
             os.close(parent)
-        reply=dict(path=path,content=base64.b64encode(data).decode())
+        reply=dict(path=path,content=base64.b64encode(data).decode(),digest=digest(data))
     elif op=='read':
         path=os.path.realpath(path)
         if os.path.getsize(path)>16*1024*1024: raise ValueError('Remote editor limit: 16 MiB per file.')
@@ -625,6 +655,9 @@ try:
         if len(data)>16*1024*1024: raise ValueError('Remote file exceeds 16 MiB.')
         reply=dict(path=path,content=base64.b64encode(data).decode(),digest=digest(data))
     elif op=='write':
+        if req.get('repositoryRoot'):
+            path=workspace_item(path,req['repositoryRoot'])
+            if not stat.S_ISREG(os.lstat(path).st_mode): raise ValueError('Expected a regular working tree file.')
         path=os.path.realpath(path)
         with open(path,'rb') as f: previous=f.read(16*1024*1024+1)
         if digest(previous)!=req['digest']: raise ValueError('The remote file changed. Save a local copy and reopen before replacing remote content.')

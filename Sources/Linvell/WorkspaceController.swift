@@ -493,7 +493,7 @@ final class WorkspaceController: NSWindowController, NSWindowDelegate, NSOutline
         current = nil; activePane = nil; panes = []; markdownView = nil
         editors.arrangedSubviews.forEach { $0.removeFromSuperview() }
         let existing = gitWorkspaceView
-        let git = existing ?? GitWorkspace(repository:repository,embedded:repository.remote == nil); gitWorkspaceView = git
+        let git = existing ?? GitWorkspace(repository:repository,embedded:true); gitWorkspaceView = git
         if existing != nil { git.refreshExternalState() }
         configureGit(git,repository:repository)
         git.installGitHost(sessionID:sessionID)
@@ -512,7 +512,7 @@ final class WorkspaceController: NSWindowController, NSWindowDelegate, NSOutline
         git.onNewTask = { [weak self] in self?.newAgentTask() }
         git.onOpenTerminal = { [weak self] in
             guard let self else { return }
-            if repository.remote == nil,self.root?.url.resolvingSymlinksInPath().path != repository.root.resolvingSymlinksInPath().path {
+            if repository.remote != nil ? self.remoteDirectory != repository.directory : self.root?.url.resolvingSymlinksInPath().path != repository.root.resolvingSymlinksInPath().path {
                 self.gitShellDirectory = repository.root
                 defer { self.gitShellDirectory = nil }
                 self.newShell()
@@ -1189,6 +1189,12 @@ final class WorkspaceController: NSWindowController, NSWindowDelegate, NSOutline
         terminalTabs.segmentCount = terminalGroups.count; terminalTabs.selectedSegment = min(index,terminalGroups.count-1)
         selectTerminal()
     }
+    func openRemoteGitShell(_ path:String) {
+        guard remoteConnection != nil else { return }
+        gitShellDirectory = URL(fileURLWithPath:path,isDirectory:true)
+        defer { gitShellDirectory = nil }
+        newShell()
+    }
     private var gitShellDirectory:URL?
     private func launchShell(_ group: ResizablePanes) {
         let term = DisplayPacedTerminalView(frame:NSRect(x:0,y:0,width:900,height:220))
@@ -1197,7 +1203,7 @@ final class WorkspaceController: NSWindowController, NSWindowDelegate, NSOutline
         env["TERM"] = "xterm-256color"; env["COLORTERM"] = "truecolor"; env["TERM_PROGRAM"] = "Linvell"
         let shell = env["SHELL"] ?? "/bin/zsh"
         if let remote = remoteConnection {
-            let command = RunTasks.remoteShell(directory:remoteDirectory,projectPython:UserDefaults.standard.bool(forKey:"terminalProjectPython"))
+            let command = RunTasks.remoteShell(directory:gitShellDirectory?.path ?? remoteDirectory,projectPython:UserDefaults.standard.bool(forKey:"terminalProjectPython"))
             term.startProcess(executable:"/usr/bin/ssh",args:["-tt","--",remote.host,command],environment:env.map { "\($0.key)=\($0.value)" },currentDirectory:FileManager.default.homeDirectoryForCurrentUser.path)
         } else {
             if let directory = gitShellDirectory ?? root?.url,let python = RunTasks.python(at:directory),UserDefaults.standard.bool(forKey:"terminalProjectPython") {

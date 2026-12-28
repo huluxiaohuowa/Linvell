@@ -60,7 +60,7 @@ public struct GitRepository {
         executor = nil
     }
     init(directory: String,remote: SSHRemote?,executor: @escaping Executor) { self.directory = directory; self.remote = remote; self.executor = executor }
-    func atWorktree(_ path: String) -> GitRepository {
+    package func atWorktree(_ path: String) -> GitRepository {
         var copy = self
         copy.directory = path
         return copy
@@ -214,5 +214,31 @@ public struct GitRepository {
         guard [40,64].contains(hash.count),hash.allSatisfy(\.isHexDigit) else { throw GitError.invalidPath }
         if let path,let parent = try commitDetails(hash).parents.first { return try revisionPatch(parent,hash,path:path) }
         return try run(["show","--first-parent","--find-renames","--format=","--stat","--patch","--no-ext-diff","--no-textconv","--full-index",hash,"--"] + (try path.map { [try checked($0)] } ?? []))
+    }
+}
+
+extension GitRepository {
+    // Preserve raw blobs, NUL records and non-zero statuses expected by the Git UI.
+    package var usesCustomExecutor:Bool { executor != nil }
+    package func sshResult(_ args:[String],input:Data?,sequenceEditor:String?) throws -> (Data,String,Int32) {
+        guard let remote, directory.hasPrefix("/") || directory == "~" else { throw GitError.invalidPath }
+        if executor != nil { return (Data(try run(args,input:input).utf8),"",0) }
+        let started = Date()
+        let output = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let errors = output.appendingPathExtension("stderr")
+        let fm = FileManager.default
+        guard fm.createFile(atPath:errors.path,contents:nil,attributes:[.posixPermissions:0o600]) else { throw CocoaError(.fileWriteUnknown) }
+        defer { try? fm.removeItem(at:output); try? fm.removeItem(at:errors) }
+        let handle = try FileHandle(forWritingTo:errors)
+        defer { try? handle.close() }
+        let command = SSHRemote.gitCommand(args,directory:directory,sequenceEditor:sequenceEditor)
+        let result = try ToolCommand.run(URL(fileURLWithPath:"/usr/bin/ssh"),arguments:remote.transportArguments(command:command),
+                                         directory:nil,timeout:180,input:input,outputFile:output,maximumOutputBytes:64*1024*1024,errorHandle:handle)
+        let data = try Data(contentsOf:output)
+        GitCommandJournal.shared.recordCommand(args,directory:directory,started:started,exitCode:result.exitCode,bytes:data.count,host:remote.host)
+        guard !result.timedOut else { throw GitError.command("SSH Git operation timed out.") }
+        let diagnostic = String(decoding:try Data(contentsOf:errors),as:UTF8.self)
+        if result.exitCode == 255 { throw GitError.command(diagnostic) }
+        return (data,diagnostic,result.exitCode)
     }
 }

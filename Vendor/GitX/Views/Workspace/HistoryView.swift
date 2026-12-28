@@ -596,7 +596,7 @@ struct HistoryView: View {
                 .foregroundStyle(Color(hex: 0xF06A4E))
                 .frame(width: commitColWidth, alignment: .leading)
 
-            Text(lang.t("当前本地", "Local"))
+            Text(SSHGitRoute.matches(model.repository.path) ? "SSH" : lang.t("当前本地", "Local"))
                 .font(.system(size: 11.5))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
@@ -768,7 +768,7 @@ struct HistoryView: View {
                                             }
                                         }
                                         Divider()
-                                        Button(lang.t("在 Finder 中显示", "Reveal in Finder"), systemImage: "folder") {
+                                        Button(!SSHGitRoute.matches(model.repository.path) ? lang.t("在 Finder 中显示", "Reveal in Finder") : lang.t("打开远程文件","Open Remote File"), systemImage: "folder") {
                                             model.revealRelativePathInFinder(file.path)
                                         }
                                         Button(lang.t("复制相对路径", "Copy Relative Path"), systemImage: "link") {

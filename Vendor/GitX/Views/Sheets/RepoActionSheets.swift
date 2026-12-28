@@ -246,6 +246,7 @@ struct RepoSettingsSheet: View {
     @State private var userName = ""
     @State private var userEmail = ""
     @State private var remoteURL = ""
+    @State private var ignoreDigest:String?
     @State private var gitignoreText = ""
     @State private var selectedSection: SectionTab = .identity
 
@@ -399,7 +400,15 @@ struct RepoSettingsSheet: View {
             userName = await GitService.readLocalConfig(at: model.repository.path, key: "user.name")
             userEmail = await GitService.readLocalConfig(at: model.repository.path, key: "user.email")
             remoteURL = model.remotes.first(where: { $0.name == "origin" })?.fetchURL ?? ""
-            if let content = try? String(contentsOf: gitignoreURL, encoding: .utf8) {
+            if let route = store.sshRoute {
+                let path = SSHGitRoute.path(gitignoreURL.path),root = SSHGitRoute.path(model.repository.path)
+                if let reply = await Task.detached(operation:{
+                    try? route.remote.request("review-read",path:path,digest:"large",repositoryRoot:root)
+                }).value,let encoded = reply.content,let data = Data(base64Encoded:encoded) {
+                    gitignoreText = String(decoding:data,as:UTF8.self)
+                    ignoreDigest = reply.digest
+                }
+            } else if let content = try? String(contentsOf: gitignoreURL, encoding: .utf8) {
                 gitignoreText = content
             }
         }
@@ -416,7 +425,11 @@ struct RepoSettingsSheet: View {
                 }
                 await model.loadBranchesAndMeta(force: true)
             } else {
-                try gitignoreText.write(to: gitignoreURL, atomically: true, encoding: .utf8)
+                if let route = store.sshRoute {
+                    try await route.save(Data(gitignoreText.utf8),at:gitignoreURL,root:model.repository.path,expected:ignoreDigest ?? "missing")
+                } else {
+                    try gitignoreText.write(to:gitignoreURL,atomically:true,encoding:.utf8)
+                }
                 await model.refreshStatusAndChanges()
             }
             store.showToast(lang.t("已保存仓库设置", "Saved repository settings"))

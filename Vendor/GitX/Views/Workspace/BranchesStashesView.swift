@@ -631,7 +631,7 @@ struct BranchesStashesView: View {
                         symbol: "folder",
                         size: 26,
                         iconSize: 11,
-                        help: lang.t("在 Finder 中显示", "Reveal in Finder")
+                        help: store.sshRoute == nil ? lang.t("在 Finder 中显示", "Reveal in Finder") : lang.t("打开远程目录","Open Remote Folder")
                     ) {
                         revealWorktreeInFinder(worktree)
                     }
@@ -699,7 +699,7 @@ struct BranchesStashesView: View {
 
         if worktree.existsOnDisk {
             entries.append(.action(GlassMenuAction(
-                title: lang.t("在 Finder 中显示", "Reveal in Finder"),
+                title: store.sshRoute == nil ? lang.t("在 Finder 中显示", "Reveal in Finder") : lang.t("打开远程目录","Open Remote Folder"),
                 icon: "folder",
                 tint: Color(hex: 0x64748B),
                 action: { revealWorktreeInFinder(worktree) }
@@ -712,7 +712,7 @@ struct BranchesStashesView: View {
             icon: "doc.on.doc",
             tint: Color(hex: 0x64748B),
             action: {
-                model.copyToClipboard(worktree.path, label: lang.t("已复制工作树路径", "Copied worktree path"))
+                model.copyToClipboard(SSHGitRoute.path(worktree.path), label: lang.t("已复制工作树路径", "Copied worktree path"))
             }
         )))
 
@@ -777,6 +777,7 @@ struct BranchesStashesView: View {
     }
 
     private func revealWorktreeInFinder(_ worktree: GitWorktree) {
+        if store.sshRoute != nil { store.activeSession.host?.onRemoteDirectory?(SSHGitRoute.path(worktree.path),false); return }
         guard FileManager.default.fileExists(atPath: worktree.path) else {
             store.showToast(lang.t("本地目录不存在：\(worktree.path)", "Directory does not exist: \(worktree.path)"), isError: true)
             return
@@ -785,6 +786,11 @@ struct BranchesStashesView: View {
     }
 
     private func promptMoveWorktree(_ worktree: GitWorktree) {
+        if store.sshRoute != nil {
+            guard let path = store.askSSHPath(lang.t("移动工作树","Move Worktree"),initial:SSHGitRoute.path(worktree.path)),path != worktree.path else { return }
+            Task { await model.moveWorktree(worktree,to:path) }
+            return
+        }
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false

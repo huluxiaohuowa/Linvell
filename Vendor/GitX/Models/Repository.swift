@@ -90,6 +90,7 @@ struct SavedRepository: Identifiable, Codable, Hashable, Sendable {
     }
 
     var abbreviatedPath: String {
+        if SSHGitRoute.matches(path) { return SSHGitRoute.display(path) }
         let home = NSHomeDirectory()
         if path.hasPrefix(home) {
             return "~" + path.dropFirst(home.count)

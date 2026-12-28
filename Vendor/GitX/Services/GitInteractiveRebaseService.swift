@@ -19,7 +19,7 @@ extension GitService {
             extraEnvironment: ["GIT_EDITOR": "true", "EDITOR": "true"]
         )
 
-        if let op = operationInProgress(at: path), op.kind == .rebase {
+        if let op = await currentOperation(at: path), op.kind == .rebase {
             let status = (try? await workingChanges(at: path))?.changes ?? []
             if status.contains(where: \.isConflicted) {
                 return .pausedForConflict
@@ -279,16 +279,11 @@ extension GitService {
 
         let fm = FileManager.default
         let tempDir = fm.temporaryDirectory.appendingPathComponent("gitx-irebase-\(UUID().uuidString)", isDirectory: true)
-        try fm.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        let isRemote = SSHGitRoute.matches(path)
 
         let script = buildInteractiveRebaseScript(entries: plan.entries, tempDir: tempDir)
         let todoURL = tempDir.appendingPathComponent("todo.txt")
         let seqEditorURL = tempDir.appendingPathComponent("seq-editor.sh")
-
-        try Data(script.todoContent.utf8).write(to: todoURL, options: .atomic)
-        for file in script.messageFiles {
-            try Data(file.content.utf8).write(to: file.url, options: .atomic)
-        }
 
         // A hook or another Git process can move refs after the preflight check.
         var checks = [
@@ -305,8 +300,27 @@ extension GitService {
         { echo \(posixSingleQuoted(staleRebasePlan.localizedDescription)) >&2; exit 1; }
         cp \(posixSingleQuoted(todoURL.path)) "$1"
         """
-        try Data(seqEditorContent.utf8).write(to: seqEditorURL, options: .atomic)
-        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: seqEditorURL.path)
+        var editor = posixSingleQuoted(seqEditorURL.path)
+        if isRemote {
+            // Keep the todo self-contained so --continue also works after reconnecting.
+            var todo = script.todoContent
+            for file in script.messageFiles {
+                let encoded = Data(file.content.utf8).base64EncodedString()
+                let decode = "python3 -c 'import base64,sys;sys.stdout.buffer.write(base64.b64decode(sys.argv[1]))' "+encoded
+                todo = todo.replacingOccurrences(of:"exec git commit --amend -F "+posixSingleQuoted(file.url.path),
+                                                 with:"exec "+decode+" | git commit --amend -F -")
+            }
+            let command = checks.joined(separator:" && ")+" && printf %s "+posixSingleQuoted(todo)+" > \"$1\""
+            editor = "sh -c "+posixSingleQuoted(command)+" linvell"
+        } else {
+            try fm.createDirectory(at:tempDir,withIntermediateDirectories:true)
+            try Data(script.todoContent.utf8).write(to:todoURL,options:.atomic)
+            for file in script.messageFiles {
+                try Data(file.content.utf8).write(to:file.url,options:.atomic)
+            }
+            try Data(seqEditorContent.utf8).write(to:seqEditorURL,options:.atomic)
+            try fm.setAttributes([.posixPermissions:0o755],ofItemAtPath:seqEditorURL.path)
+        }
 
         var args = [
             "-c", "rebase.missingCommitsCheck=error",
@@ -323,13 +337,13 @@ extension GitService {
             in: path,
             allowFailure: true,
             extraEnvironment: [
-                "GIT_SEQUENCE_EDITOR": posixSingleQuoted(seqEditorURL.path),
+                "GIT_SEQUENCE_EDITOR": editor,
                 "GIT_EDITOR": "true",
                 "EDITOR": "true"
             ]
         )
 
-        if let op = operationInProgress(at: path), op.kind == .rebase {
+        if let op = await currentOperation(at: path), op.kind == .rebase {
             // Keep tempDir alive while rebase is paused so subsequent `exec git commit --amend -F ...` succeeds on --continue.
             let status = (try? await workingChanges(at: path))?.changes ?? []
             if status.contains(where: \.isConflicted) {
@@ -338,7 +352,7 @@ extension GitService {
             return .pausedForEdit
         }
 
-        try? fm.removeItem(at: tempDir)
+        if !isRemote { try? fm.removeItem(at:tempDir) }
 
         if result.succeeded {
             return .completed

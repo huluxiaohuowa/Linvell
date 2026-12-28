@@ -34,6 +34,7 @@ struct EditorPanelContent: NSViewRepresentable {
 }
 
 struct EditorPanelCommands: View {
+    @Environment(AppStore.self) private var store
     @Environment(WindowSession.self) private var session
     @Environment(\.appLanguage) private var lang
 
@@ -67,7 +68,12 @@ struct EditorPanelCommands: View {
                 item("插入提交模板","Insert Commit Template","doc.on.clipboard","template")
                 item("仓库管理","Manage Repositories","folder","repositories")
                 item("打开终端","Open Terminal","terminal","openGitTerminal")
-                item("打开方式","Open in…","arrow.up.forward.app","external")
+                if store.sshRoute == nil { item("打开方式","Open in…","arrow.up.forward.app","external") }
+                else {
+                    Button(lang.t("打开远程目录","Open Remote Folder"),systemImage:"folder") {
+                        if let path = session.host?.selectedPath { session.host?.onRemoteDirectory?(path,false) }
+                    }
+                }
                 item("Git 偏好设置","Git Preferences","gearshape","reviewSettings")
                 item("Git 工具","Git Tools","ellipsis.circle","showGitTools")
             } label: {

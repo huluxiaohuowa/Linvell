@@ -14,6 +14,7 @@ final class WindowSession: Identifiable {
     var isSidebarVisible: Bool
     var editorPanel: GitEditorPanel?
     var editorContent: NSView?
+    var resolvingRepository = false
     var editorBusy = false
     var moduleRevision = 0
     func dismissPanel() {

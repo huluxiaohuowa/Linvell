@@ -23,7 +23,7 @@ extension WorkspaceController {
     }
     var worktreeIntegrationEnabled: Bool {
         let location: WorkspaceSession?
-        if let path = displayedGitHost?.selectedPath { location = .local(path:path) }
+        if let path = displayedGitHost?.selectedPath { location = remoteConnection.map { .ssh(host:$0.host,path:path) } ?? .local(path:path) }
         else if let remoteConnection { location = .ssh(host:remoteConnection.host,path:remoteDirectory) }
         else { location = root.map { .local(path:$0.url.path) } }
         return location.map { GitRepositoryOrganization.showsWorktrees($0) } ?? false

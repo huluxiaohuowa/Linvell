@@ -101,7 +101,7 @@ struct RepoRefDrawerView: View {
                 }
                 .task(id:session.moduleRevision) {
                     let root = model.repository.path
-                    guard FileManager.default.fileExists(atPath:root+"/.gitmodules") else { modulePaths = []; return }
+                    guard SSHGitRoute.matches(root) || FileManager.default.fileExists(atPath:root+"/.gitmodules") else { modulePaths = []; return }
                     let result = try? await GitRunner.shared.run(args:["config","-z","--file",".gitmodules","--get-regexp",#"^submodule\..*\.path$"#],in:root)
                     guard !Task.isCancelled else { return }
                     modulePaths = (result?.stdout ?? "").split(separator:"\0").compactMap { field -> String? in
@@ -471,10 +471,11 @@ struct RepoRefDrawerView: View {
             }
             if worktree.existsOnDisk {
                 entries.append(.action(GlassMenuAction(
-                    title: lang.t("在 Finder 中显示", "Reveal in Finder"),
+                    title: store.sshRoute == nil ? lang.t("在 Finder 中显示", "Reveal in Finder") : lang.t("打开远程目录","Open Remote Folder"),
                     icon: "folder",
                     tint: Color(hex: 0x64748B),
                     action: {
+                        if store.sshRoute != nil { store.activeSession.host?.onRemoteDirectory?(SSHGitRoute.path(worktree.path),false); return }
                         NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: worktree.path)])
                     }
                 )))
@@ -485,7 +486,7 @@ struct RepoRefDrawerView: View {
                 icon: "doc.on.doc",
                 tint: Color(hex: 0x64748B),
                 action: {
-                    model.copyToClipboard(worktree.path, label: lang.t("已复制工作树路径", "Copied worktree path"))
+                    model.copyToClipboard(SSHGitRoute.path(worktree.path), label: lang.t("已复制工作树路径", "Copied worktree path"))
                 }
             )))
             if !worktree.isMain {

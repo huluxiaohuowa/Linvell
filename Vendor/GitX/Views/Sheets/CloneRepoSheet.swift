@@ -44,18 +44,20 @@ struct CloneRepoSheet: View {
                                 .font(.system(size: 12.5, design: .monospaced))
                                 .glassInputField(minHeight: 36)
 
-                            Button {
-                                let panel = NSOpenPanel()
-                                panel.canChooseDirectories = true
-                                panel.canChooseFiles = false
-                                panel.canCreateDirectories = true
-                                if panel.runModal() == .OK, let url = panel.url {
-                                    destinationParent = url.path
+                            if store.sshRoute == nil {
+                                Button {
+                                    let panel = NSOpenPanel()
+                                    panel.canChooseDirectories = true
+                                    panel.canChooseFiles = false
+                                    panel.canCreateDirectories = true
+                                    if panel.runModal() == .OK, let url = panel.url {
+                                        destinationParent = url.path
+                                    }
+                                } label: {
+                                    Label(lang.t("选择...", "Choose..."), systemImage: "folder")
                                 }
-                            } label: {
-                                Label(lang.t("选择...", "Choose..."), systemImage: "folder")
+                                .buttonStyle(GlassSecondaryButtonStyle(size: .regular))
                             }
-                            .buttonStyle(GlassSecondaryButtonStyle(size: .regular))
                         }
                     }
 
@@ -124,6 +126,7 @@ struct CloneRepoSheet: View {
             }
         }
         .frame(width: 540)
+        .onAppear { if store.sshRoute != nil { destinationParent = store.remoteParent } }
     }
 
     private func startClone() async {
@@ -133,7 +136,7 @@ struct CloneRepoSheet: View {
         do {
             let clonedPath = try await GitService.cloneRepository(
                 url: urlText,
-                destinationParent: destinationParent,
+                destinationParent: store.sshRoute?.wrap(destinationParent) ?? destinationParent,
                 folderName: folderName.isEmpty ? nil : folderName
             )
             await store.addRepository(path: clonedPath, selectAfter: true)

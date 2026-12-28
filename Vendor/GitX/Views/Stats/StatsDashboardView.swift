@@ -50,7 +50,7 @@ struct StatsDashboardView: View {
 
     private var subtitleText: String {
         switch mode {
-        case .global: return lang.t("汇总全部本地仓库近一年的提交活动、连续天数与项目投入分布", "Commit activity, streaks, and repository breakdown across the past year")
+        case .global: return lang.t("汇总全部仓库近一年的提交活动、连续天数与项目投入分布", "Commit activity, streaks, and repository breakdown across the past year")
         case .singleRepo: return lang.t("分析本仓库近一年的提交热力图、周频次趋势、贡献者与热点文件", "Yearly commit heatmap, weekly trend, contributors, and hot files")
         }
     }

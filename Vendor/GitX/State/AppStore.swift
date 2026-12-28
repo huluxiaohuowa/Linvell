@@ -87,6 +87,7 @@ final class AppStore {
 
 
     var persistenceHasCatalog: Bool { persistence.hasCatalog }
+    var sshRoute: SSHGitRoute? { persistence.route }
     private let persistence: RepoStorePersistence
     private var toastTask: Task<Void, Never>?
     @ObservationIgnored nonisolated(unsafe) private var appActiveObserver: NSObjectProtocol?
@@ -968,6 +969,7 @@ final class AppStore {
     }
 
     func addRepository(path: String, name: String? = nil, groupId: UUID? = nil, selectAfter: Bool = false) async {
+        guard SSHGitRoute.route(path) === sshRoute else { return }
         let normalized = WorktreePathHelper.canonicalPath(path)
         if let existing = repositories.first(where: { WorktreePathHelper.canonicalPath($0.path) == normalized }) {
             if selectAfter {
@@ -988,7 +990,47 @@ final class AppStore {
         Task { await loadGlobalStats(force: true) }
     }
 
+    var remoteParent:String {
+        guard let route = sshRoute else { return "" }
+        let root = selectedRepository.map { SSHGitRoute.path($0.path) } ?? route.repository.directory
+        return (root as NSString).deletingLastPathComponent
+    }
+
+    func askSSHPath(_ title:String,initial:String) -> String? {
+        guard let sshRoute else { return nil }
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = sshRoute.remote.host
+        alert.addButton(withTitle:L10n.t("确定","OK"))
+        alert.addButton(withTitle:L10n.t("取消","Cancel"))
+        let field = NSTextField(frame:NSRect(x:0,y:0,width:360,height:24))
+        field.stringValue = initial
+        alert.accessoryView = field
+        alert.window.initialFirstResponder = field
+        guard alert.runModal() == .alertFirstButtonReturn else { return nil }
+        let path = field.stringValue
+        guard path.hasPrefix("/"),!path.split(separator:"/").contains("..") else {
+            showToast(L10n.t("请输入远程绝对路径","Enter an absolute remote path"),isError:true)
+            return nil
+        }
+        return sshRoute.wrap(path)
+    }
+
+    private func addSSHRepository(initialize:Bool) {
+        let title = initialize ? L10n.t("初始化仓库","Initialize Repository") : L10n.t("添加 SSH 仓库","Add SSH Repository")
+        guard let path = askSSHPath(title,initial:remoteParent+"/") else { return }
+        Task {
+            do {
+                if initialize { try await GitService.initRepository(at:path) }
+                let result = try await GitRunner.shared.run(args:["rev-parse","--show-toplevel"],in:path)
+                guard let sshRoute,let root = result.stdout.split(separator:"\n").first,root.hasPrefix("/") else { return }
+                await addRepository(path:sshRoute.wrap(String(root)),selectAfter:true)
+            } catch { showToast(error.localizedDescription,isError:true) }
+        }
+    }
+
     func addLocalRepositoryPanel() {
+        if sshRoute != nil { addSSHRepository(initialize:false); return }
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
@@ -1013,6 +1055,7 @@ final class AppStore {
     }
 
     func initNewRepositoryPanel() {
+        if sshRoute != nil { addSSHRepository(initialize:true); return }
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
@@ -1036,7 +1079,7 @@ final class AppStore {
         var addedCount = 0
         let existingPaths = Set(repositories.map { URL(fileURLWithPath: $0.path).standardizedFileURL.path })
 
-        for item in items {
+        for item in items where SSHGitRoute.route(item.path) === sshRoute {
             let normalized = URL(fileURLWithPath: item.path).standardizedFileURL.path
             guard !existingPaths.contains(normalized) else { continue }
             var groupId: UUID?
@@ -1337,6 +1380,7 @@ final class AppStore {
     // MARK: - External Actions
 
     func openInFinder(_ repo: SavedRepository) {
+        if sshRoute != nil { activeSession.host?.onRemoteDirectory?(SSHGitRoute.path(repo.path),false); return }
         guard FileManager.default.fileExists(atPath: repo.path) else {
             showToast(L10n.t("本地目录不存在：\(repo.path)", "Directory does not exist: \(repo.path)"), isError: true)
             return
@@ -1349,6 +1393,7 @@ final class AppStore {
     }
 
     func openDirectory(_ path: String, in app: RepositoryExternalApp) {
+        if sshRoute != nil { activeSession.host?.onRemoteDirectory?(SSHGitRoute.path(path),app == .terminal); return }
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory), isDirectory.boolValue else {
             showToast(L10n.t("本地目录不存在：\(path)", "Directory does not exist: \(path)"), isError: true)

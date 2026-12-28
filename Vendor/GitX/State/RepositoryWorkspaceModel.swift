@@ -319,6 +319,7 @@ final class RepositoryWorkspaceModel {
         return map
     }
 
+    private var sshRefresh: Task<Void,Never>?
     private var watcher: DirectoryWatcher?
     private weak var appStore: AppStore?
     private var diffLoadTask: Task<Void, Never>?
@@ -348,6 +349,19 @@ final class RepositoryWorkspaceModel {
     func startWatchingIfNeeded() {
         guard appStore?.settings.autoRefreshEnabled == true else { return }
         guard watcher == nil, GitService.isGitRepository(at: repository.path) else { return }
+        if SSHGitRoute.matches(repository.path) {
+            guard sshRefresh == nil else { return }
+            sshRefresh = Task { [weak self] in
+                while !Task.isCancelled {
+                    do { try await Task.sleep(for:.seconds(6)) } catch { return }
+                    guard let self else { return }
+                    if self.appStore?.activeSession.selectedDestination == .repository(self.repository.id) {
+                        await self.syncIfStale()
+                    }
+                }
+            }
+            return
+        }
         let gitDirPath = GitService.resolveGitDirectory(at: repository.path)
         let gitCommonDirPath = GitService.resolveGitCommonDirectory(at: repository.path)
         watcher = DirectoryWatcher(
@@ -423,6 +437,7 @@ final class RepositoryWorkspaceModel {
     }
 
     func stopWatching() {
+        sshRefresh?.cancel(); sshRefresh = nil
         watcher?.stop()
         watcher = nil
         pendingWatcherKinds = []
@@ -860,7 +875,7 @@ final class RepositoryWorkspaceModel {
         }
 
         let snapshot = await GitService.workspaceSnapshot(at: path)
-        operationInProgress = GitService.operationInProgress(at: path)
+        operationInProgress = await GitService.currentOperation(at: path)
         statusSummary = snapshot.summary
         appStore?.statusSummaries[repository.id] = snapshot.summary
         changes = snapshot.changes
@@ -1040,7 +1055,15 @@ final class RepositoryWorkspaceModel {
     }
 
     func markConflictedFileResolved(_ file: GitFileChange) async {
-        let onDisk = ConflictParser.loadFromDisk(repoPath: repository.path, filePath: file.path)
+        let repoPath = repository.path
+        let onDisk = await Task.detached { ConflictParser.loadFromDisk(repoPath:repoPath,filePath:file.path) }.value
+        if !onDisk.existsOnDisk,let route = SSHGitRoute.route(repoPath) {
+            let url = URL(fileURLWithPath:repoPath).appendingPathComponent(file.path)
+            guard (try? await route.exists(url)) == false else {
+                appStore?.showToast(L10n.t("无法读取远程冲突文件","Could not read remote conflict file"),isError:true)
+                return
+            }
+        }
         if onDisk.existsOnDisk && !onDisk.isBinary && onDisk.totalConflictCount > 0 {
             appStore?.showToast(
                 L10n.t("文件中仍有 \(onDisk.totalConflictCount) 处冲突标记，请先解决后再标记", "\(onDisk.totalConflictCount) conflict marker(s) remain in this file"),
@@ -2023,6 +2046,10 @@ final class RepositoryWorkspaceModel {
 
     func openSourceFile(_ file: GitFileChange) {
         let fullURL = URL(fileURLWithPath: repository.path).appendingPathComponent(file.path)
+        if SSHGitRoute.matches(repository.path) {
+            appStore?.activeSession.host?.onOpen?(URL(fileURLWithPath:SSHGitRoute.path(fullURL.path)))
+            return
+        }
         guard FileManager.default.fileExists(atPath: fullURL.path) else {
             appStore?.showToast(L10n.t("文件已不存在或已被删除", "File does not exist or has been deleted"), isError: true)
             return
@@ -2033,6 +2060,10 @@ final class RepositoryWorkspaceModel {
 
     func revealSourceFileInFinder(_ file: GitFileChange) {
         let fullURL = URL(fileURLWithPath: repository.path).appendingPathComponent(file.path)
+        if SSHGitRoute.matches(repository.path) {
+            appStore?.activeSession.host?.onOpen?(URL(fileURLWithPath:SSHGitRoute.path(fullURL.path)))
+            return
+        }
         guard FileManager.default.fileExists(atPath: fullURL.path) else {
             appStore?.showToast(L10n.t("文件已不存在或已被删除", "File does not exist or has been deleted"), isError: true)
             return
@@ -2764,6 +2795,10 @@ final class RepositoryWorkspaceModel {
 
     func revealRelativePathInFinder(_ relativePath: String) {
         let fullURL = URL(fileURLWithPath: repository.path).appendingPathComponent(relativePath)
+        if SSHGitRoute.matches(repository.path) {
+            appStore?.activeSession.host?.onOpen?(URL(fileURLWithPath:SSHGitRoute.path(fullURL.path)))
+            return
+        }
         guard FileManager.default.fileExists(atPath: fullURL.path) else {
             appStore?.showToast(L10n.t("当前工作区中找不到该文件", "File not found in working tree"), isError: true)
             return
@@ -2956,6 +2991,7 @@ final class RepositoryWorkspaceModel {
     @discardableResult
     func createWorktree(destinationPath: String, mode: WorktreeBranchMode, openAfterCreate: Bool) async -> Bool {
         let executionPath = mainWorktree?.path ?? repository.path
+        let destinationPath = SSHGitRoute.route(executionPath)?.wrap(destinationPath) ?? destinationPath
         isBusy = true
         busyMessage = L10n.t("正在创建工作树...", "Creating worktree...")
         errorMessage = nil
@@ -2991,7 +3027,7 @@ final class RepositoryWorkspaceModel {
 
     func removeWorktree(_ worktree: GitWorktree, force: Bool, deleteBranch: Bool) async {
         let host = appStore?.activeSession.host ?? appStore?.primarySession.host
-        guard host?.canRelocate?(worktree.path) != false else {
+        guard host?.canRelocate?(SSHGitRoute.path(worktree.path)) != false else {
             appStore?.showToast(L10n.t("请先关闭此工作树的编辑器窗口", "Close the editor for this worktree first."), isError:true)
             return
         }
@@ -3028,7 +3064,7 @@ final class RepositoryWorkspaceModel {
                 try await GitService.unlockWorktree(at: executionPath, worktreePath: worktree.path)
             }
             try await GitService.removeWorktree(at: executionPath, worktreePath: worktree.path, force: force)
-            host?.didRelocate?(worktree.path,nil)
+            host?.didRelocate?(SSHGitRoute.path(worktree.path),nil)
             appStore?.removeLinkedWorktreeRecord(atPath: worktree.path, fallbackMainPath: executionPath)
 
             var branchKeptWarning: String?
@@ -3084,7 +3120,7 @@ final class RepositoryWorkspaceModel {
 
     func moveWorktree(_ worktree: GitWorktree, to newPath: String) async {
         let host = appStore?.activeSession.host ?? appStore?.primarySession.host
-        guard host?.canRelocate?(worktree.path) != false else {
+        guard host?.canRelocate?(SSHGitRoute.path(worktree.path)) != false else {
             appStore?.showToast(L10n.t("请先关闭此工作树的编辑器窗口", "Close the editor for this worktree first."), isError:true)
             return
         }
@@ -3095,7 +3131,7 @@ final class RepositoryWorkspaceModel {
         let executionPath = mainWorktree?.path ?? repository.path
         await performAction(L10n.t("移动工作树", "Move worktree")) {
             try await GitService.moveWorktree(at: executionPath, fromPath: worktree.path, toPath: newPath)
-            host?.didRelocate?(worktree.path,newPath)
+            host?.didRelocate?(SSHGitRoute.path(worktree.path),SSHGitRoute.path(newPath))
             self.appStore?.updateWorktreePath(from: worktree.path, to: newPath)
             await self.loadBranchesAndMeta(force: true)
             await self.appStore?.refreshWorktreesIfCached(atPath: executionPath)
