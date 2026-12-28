@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import Observation
 
 @Observable
@@ -12,6 +12,14 @@ final class WindowSession: Identifiable {
     var pinnedTabRepoIds: Set<UUID>
     var recentRepoIds: [UUID]
     var isSidebarVisible: Bool
+    var editorPanel: GitEditorPanel?
+    var editorContent: NSView?
+    var editorBusy = false
+    var moduleRevision = 0
+    func dismissPanel() {
+        editorPanel = nil
+        editorContent = nil
+    }
     var showSettings = false
     var showQuickSwitcher: Bool = false
 
@@ -19,6 +27,7 @@ final class WindowSession: Identifiable {
 
     var selectedDestination: NavigationDestination {
         didSet {
+            if oldValue != selectedDestination { dismissPanel() }
             if case let .repository(repoId) = selectedDestination {
                 onVisitRepository?(repoId)
             }

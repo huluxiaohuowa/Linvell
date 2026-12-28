@@ -188,6 +188,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         if action == "saveAs",let controller = NSApp.keyWindow?.windowController as? WorkspaceController,
            let git = controller.gitWorkspaceView,controller.editors.arrangedSubviews.first === git { return false }
         guard scoped.contains(action) else { return true }
+        if let controller = NSApp.keyWindow?.windowController as? WorkspaceController,let host = controller.displayedGitHost {
+            guard !host.running,NSApp.keyWindow?.attachedSheet == nil else { return false }
+            if host.activePanel != nil && GitWorkspace.selectionCommands.contains(action) {
+                return controller.gitContext(for:host)?.canPerformMenuAction(action) == true
+            }
+            return host.canPerformCommand(action)
+        }
         guard let controller = NSApp.keyWindow?.windowController as? WorkspaceController,
               let git = controller.gitWorkspaceView,controller.editors.arrangedSubviews.first === git,
               !git.running,NSApp.keyWindow?.attachedSheet == nil else { return false }
@@ -399,6 +406,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         item(git,"New Group…",#selector(WorkspaceController.createGitRepositoryGroup),route:true)
         item(git,"Branches and Tags",#selector(WorkspaceController.showGitReferences),route:true)
         item(git,"Worktrees",#selector(WorkspaceController.showGitWorktrees),route:true)
+        item(git,"Submodules",#selector(WorkspaceController.showGitSubmodules),route:true)
+        item(git,"Git Operations",#selector(WorkspaceController.showGitOperations),route:true)
         item(git,"Uncommitted Changes",#selector(WorkspaceController.showGitChanges),"1",[.command,.control],route:true)
         item(git,"Refresh",#selector(WorkspaceController.refreshGitRepository),"r",route:true)
         item(git,"Expand Folders",#selector(WorkspaceController.expandGitDirectories),"\u{f703}",[.option],route:true)

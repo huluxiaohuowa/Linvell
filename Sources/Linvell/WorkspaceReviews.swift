@@ -3,6 +3,7 @@ import LinvellCore
 
 extension WorkspaceController {
     var reviewScope: (project: String,host: String?)? {
+        if let path = displayedGitHost?.selectedPath { return (path,nil) }
         if let remoteConnection { return (remoteDirectory,remoteConnection.host) }
         return root.map { ($0.url.path,nil) }
     }
@@ -38,7 +39,13 @@ extension WorkspaceController {
             } catch { self.show(error) }
         }
     }
-    @objc func addCurrentReview() { if let activePane { addEditorReview(activePane) } else { gitWorkspaceView?.addReviewComment() } }
+    @objc func addCurrentReview() {
+        if let activePane { addEditorReview(activePane) }
+        else if let host = displayedGitHost {
+            if host.activePanel == .review { gitContext(for:host)?.addReviewComment() }
+            else { host.invoke("reviewHunks") }
+        } else { gitWorkspaceView?.addReviewComment() }
+    }
     @objc func showReviewComments() {
         guard let scope = reviewScope,let window else { return }
         do {

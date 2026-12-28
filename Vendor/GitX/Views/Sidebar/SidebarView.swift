@@ -115,7 +115,7 @@ struct SidebarView: View {
                     if store.showRepoRefDrawer, case let .repository(id) = session.selectedDestination,
                        let repo = store.repositories.first(where:{ $0.id == id }) {
                         let model = store.workspaceModel(for:repo)
-                        if model.selectedTab == .history || model.selectedTab == .changes {
+                        if session.host != nil {
                             Divider().padding(.horizontal,12)
                             RepoRefDrawerView(model:model).id(id)
                         }

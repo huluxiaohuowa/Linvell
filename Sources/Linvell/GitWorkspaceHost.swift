@@ -3,6 +3,10 @@ import LinvellCore
 import LinvellGitUI
 
 extension GitWorkspace {
+    static let selectionCommands:Set<String> = [
+        "commitGitChanges","stageGitChanges","unstageGitChanges","stageGitFile","unstageGitFile",
+        "compareGitCommits","copyGitCommit","checkoutGitCommit","revertGitCommit"
+    ]
     var visibleGitHost: LinvellGitHost? {
         guard let gitHost,!gitHost.isHidden else { return nil }
         return gitHost
@@ -40,51 +44,9 @@ extension GitWorkspace {
         host.onOpen = onOpen
         host.canRelocate = onCanRemoveWorktree
         host.didRelocate = onWorktreeRelocated
-        host.onTools = { [weak self] path in
-            guard let self else { return }
-            if URL(fileURLWithPath:path).resolvingSymlinksInPath().path == root.resolvingSymlinksInPath().path {
-                self.showEditorTools()
-            } else {
-                self.onOpenToolsForRepository?(path)
-            }
-        }
         gitHost = host
-        returnToGit.isHidden = false
+        panelHost = host
         Theme.pin(host,in:self)
-        nativeWorkspace?.isHidden = true
-    }
-
-    @objc func returnToGitWorkspace() {
-        guard let gitHost,!running else { return }
-        nativeWorkspace?.isHidden = true
-        gitHost.isHidden = false
-        onGitSidebar?(true)
-        gitHost.refresh()
-    }
-
-    func showEditorTools() {
-        guard let host = visibleGitHost else { return }
-        host.isHidden = true
-        onGitSidebar?(false)
-        nativeWorkspace?.isHidden = false
-        reload()
-    }
-
-    /// Never run a command against a hidden selection in the editor's original repository.
-    func routeGitMenu(_ action: String) -> Bool {
-        guard let host = visibleGitHost else { return false }
-        if host.performCommand(action) { return true }
-        guard let path = host.selectedPath else { return true }
-        if URL(fileURLWithPath:path).resolvingSymlinksInPath().path != repository.root.resolvingSymlinksInPath().path {
-            onOpenToolsForRepository?(path)
-            return true
-        }
-        showEditorTools()
-        if let hash = host.commitHash,action == "checkoutGitCommit" || action == "revertGitCommit" {
-            openOperation(action == "checkoutGitCommit" ? "Checkout Commit" : "Revert Commit",values:["Revision":hash])
-            return true
-        }
-        return false
     }
 }
 
@@ -96,7 +58,15 @@ extension WorkspaceController {
     }
 
     func attachGitSidebar(_ host: LinvellGitHost) {
-        // The native split view owns resizing and visibility for every activity.
+        if let existing = selectedGitTools,existing.panelHost !== host {
+            existing.shutdown()
+            existing.removeFromSuperview()
+            selectedGitTools = nil
+        }
+        host.onCommand = { [weak self,weak host] action,path in
+            guard let self,let host,self.displayedGitHost === host else { return }
+            self.routeEditorGitCommand(action,path:path)
+        }
 
         host.onRevealSidebar = { [weak self] in self?.showSidebar("git") }
         host.onToggleSidebar = { [weak self] in
@@ -111,11 +81,65 @@ extension WorkspaceController {
         showSidebar("git")
     }
 
-    func openLocalGitTools(_ path:String) {
-        let url = URL(fileURLWithPath:path,isDirectory:true).resolvingSymlinksInPath()
-        if root?.url.path != url.path { setProject(url) }
-        guard root?.url.path == url.path else { return }
-        gitWorkspace()
-        gitWorkspaceView?.showEditorTools()
+    // Keep the editor project intact when the selected repository is a submodule,
+    // another worktree, or a repository opened from the project-free dashboard.
+    func gitContext(for host:LinvellGitHost) -> GitWorkspace? {
+        guard let path = host.selectedPath else { return nil }
+        let url = URL(fileURLWithPath:path).resolvingSymlinksInPath()
+        let git:GitWorkspace
+        if let primary = gitWorkspaceView,primary.gitHost === host,
+           primary.repository.root.resolvingSymlinksInPath().path == url.path {
+            git = primary
+        } else if let existing = selectedGitTools,existing.panelHost === host,
+                  existing.workspaceDirectory == url.path {
+            git = existing
+        } else {
+            guard selectedGitTools?.running != true else { return nil }
+            selectedGitTools?.shutdown()
+            selectedGitTools?.removeFromSuperview()
+            let repo = GitRepository(root:url)
+            git = GitWorkspace(repository:repo,embedded:true)
+            configureGit(git,repository:repo)
+            git.panelHost = host
+            selectedGitTools = git
+            // Keep a window owner for AppKit sheets without presenting a second workspace.
+            git.isHidden = true
+            host.addSubview(git)
+        }
+        git.onOpenRepository = { [weak host] child in host?.openLocalRepository(child.directory) }
+        git.onOpenWorktree = { [weak host] path in host?.openLocalRepository(path) }
+        return git
+    }
+
+    @discardableResult func routeEditorGitCommand(_ action:String,path:String? = nil) -> Bool {
+        guard let host = displayedGitHost else { return false }
+        guard !host.running,window?.attachedSheet == nil else { return true }
+        if action == "refreshGitRepository" {
+            if let panel = host.activePanel,let git = gitContext(for:host) {
+                if panel == .submodules { git.submodulePage?.reload() }
+                else { git.reload() }
+            }
+            host.refresh()
+            return true
+        }
+        if host.activePanel != nil && GitWorkspace.selectionCommands.contains(action) {
+            guard let git = gitContext(for:host),git.canPerformMenuAction(action) else { return true }
+            switch action {
+            case "commitGitChanges": git.commitFromMenu()
+            case "stageGitChanges": git.stageAllFromMenu()
+            case "unstageGitChanges": git.unstageAllFromMenu()
+            case "stageGitFile": git.stageFromMenu()
+            case "unstageGitFile": git.unstageFromMenu()
+            case "compareGitCommits": git.compareSelectedCommits()
+            case "copyGitCommit": git.copyCommitFromMenu()
+            case "checkoutGitCommit": git.checkoutCommitFromMenu()
+            case "revertGitCommit": git.revertCommitFromMenu()
+            default: break
+            }
+            return true
+        }
+        if host.performCommand(action) { return true }
+        gitContext(for:host)?.performEditorCommand(action,path:path,host:host)
+        return true
     }
 }

@@ -23,13 +23,14 @@ extension WorkspaceController {
     }
     var worktreeIntegrationEnabled: Bool {
         let location: WorkspaceSession?
-        if let remoteConnection { location = .ssh(host:remoteConnection.host,path:remoteDirectory) }
+        if let path = displayedGitHost?.selectedPath { location = .local(path:path) }
+        else if let remoteConnection { location = .ssh(host:remoteConnection.host,path:remoteDirectory) }
         else { location = root.map { .local(path:$0.url.path) } }
         return location.map { GitRepositoryOrganization.showsWorktrees($0) } ?? false
     }
     private func activeGit(_ name: String = #function,_ action: (GitWorkspace) -> Void) {
+        if routeEditorGitCommand(String(name.prefix { $0 != "(" })) { return }
         guard let git = gitWorkspaceView,editors.arrangedSubviews.first === git,!git.running,window?.attachedSheet == nil else { return }
-        guard !git.routeGitMenu(String(name.prefix { $0 != "(" })) else { return }
         action(git)
     }
     @objc func showGitChanges() { activeGit { $0.showChangesFromMenu() } }

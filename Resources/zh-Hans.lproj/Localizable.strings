@@ -463,6 +463,7 @@
 
 "The language settings section must be an object. No configuration was replaced." = "语言配置节必须是一个对象，原配置未被替换。";
 
+"More Operations…" = "更多操作…";
 "Submodules" = "子模块";
 
 "Git submodules" = "Git 子模块";

@@ -27,6 +27,13 @@ final class GitLayoutTests: XCTestCase {
         }
         _ = try repo.run(["branch","feature/preview","HEAD~2"])
         try "let revision = 5\n".write(to:file,atomically:true,encoding:.utf8)
+        let child = base.appendingPathComponent("Library",isDirectory:true)
+        try FileManager.default.createDirectory(at:child,withIntermediateDirectories:true)
+        let library = GitRepository(root:child)
+        _ = try library.run(["init","-b","main"])
+        _ = try library.run(["-c","user.name=Linvell","-c","user.email=test@example.invalid","-c","commit.gpgsign=false","commit","--allow-empty","-m","Library"])
+        _ = try repo.run(["-c","protocol.file.allow=always","submodule","add",child.path,"vendor/Library"])
+        try repo.commit("Add library submodule")
         let defaults = UserDefaults.standard
         let keys = ["theme","followSystemTheme",L.languageKey]
         let previous = keys.map { defaults.object(forKey:$0) }
@@ -75,6 +82,60 @@ final class GitLayoutTests: XCTestCase {
                 try XCTUnwrap(bitmap.representation(using:.png,properties:[:])).write(to:URL(fileURLWithPath:output).appendingPathComponent("workspace-"+profile.rawValue+".png"))
             }
         }
+        let git = try XCTUnwrap(controller.gitWorkspaceView)
+        func checkPanel(_ name:String,_ panel:NSView?) throws {
+            RunLoop.current.run(until:Date().addingTimeInterval(0.45))
+            view.layoutSubtreeIfNeeded()
+            XCTAssertTrue(controller.displayedGitHost === host)
+            XCTAssertTrue(host.sidebarView.superview === controller.sidebar)
+            XCTAssertTrue(panel?.window === window,name)
+            XCTAssertGreaterThan(panel?.bounds.width ?? 0,name == "hunks" ? 280 : 500,name)
+            XCTAssertGreaterThan(panel?.bounds.height ?? 0,150)
+            if let output = ProcessInfo.processInfo.environment["LINVELL_SNAPSHOT_DIR"] {
+                let bitmap = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in:view.bounds))
+                view.cacheDisplay(in:view.bounds,to:bitmap)
+                try XCTUnwrap(bitmap.representation(using:.png,properties:[:])).write(to:URL(fileURLWithPath:output).appendingPathComponent("workspace-"+name+".png"))
+            }
+        }
+        host.invoke("submodules",path:"vendor/Library")
+        XCTAssertEqual(host.activePanel,.submodules)
+        try checkPanel("modules",git.submodulePage)
+        let modules = try XCTUnwrap(git.submodulePage)
+        let deadline = Date().addingTimeInterval(5)
+        while modules.selected == nil && Date() < deadline { RunLoop.current.run(until:Date().addingTimeInterval(0.05)) }
+        XCTAssertEqual(modules.selected?.path,"vendor/Library")
+        modules.moreOperations()
+        XCTAssertEqual(host.activePanel,.operations)
+        try checkPanel("operations",git.actionsPage)
+        XCTAssertTrue(git.actionsPage?.argv.stringValue.contains("vendor/Library") == true)
+        Theme.profile = .light
+        controller.applyTheme()
+        host.invoke("reviewHunks")
+        try checkPanel("hunks",git.table.enclosingScrollView)
+        host.invoke("searchHistory")
+        try checkPanel("search",git.table.enclosingScrollView)
+        controller.showGitSubmodules()
+        try checkPanel("moduleLight",git.submodulePage)
+        modules.openRepository()
+        XCTAssertEqual(host.selectedPath,root.appendingPathComponent("vendor/Library").resolvingSymlinksInPath().path)
+        XCTAssertNil(host.activePanel)
+        XCTAssertEqual(controller.root?.url.path,root.path)
+        controller.showGitOperations()
+        let other = try XCTUnwrap(controller.selectedGitTools)
+        try checkPanel("child",other.actionsPage)
+        XCTAssertEqual(other.actionsPage?.repository.root.resolvingSymlinksInPath().path,host.selectedPath)
+        let page = try XCTUnwrap(other.actionsPage)
+        page.perform(["rev-parse","--show-toplevel"])
+        XCTAssertTrue(host.running)
+        host.openLocalRepository(root.path)
+        XCTAssertEqual(host.activePanel,.operations)
+        let timeout = Date().addingTimeInterval(5)
+        while host.running && Date() < timeout { RunLoop.current.run(until:Date().addingTimeInterval(0.05)) }
+        XCTAssertFalse(host.running)
+        XCTAssertTrue(page.output.string.contains("vendor/Library"))
+        host.openLocalRepository(root.path)
+        controller.showGitCommitGraph()
+        XCTAssertNil(host.activePanel)
         controller.showExplorer()
         XCTAssertNil(host.sidebarView.superview)
         controller.gitWorkspace()

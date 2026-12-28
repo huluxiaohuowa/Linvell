@@ -461,6 +461,7 @@
 
 "The language settings section must be an object. No configuration was replaced." = "The language settings section must be an object. No configuration was replaced.";
 
+"More Operations…" = "More Operations…";
 "Submodules" = "Submodules";
 
 "Git submodules" = "Git submodules";

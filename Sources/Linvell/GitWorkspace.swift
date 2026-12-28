@@ -28,10 +28,11 @@ final class GitWorkspace: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
     var submodulePage: GitSubmoduleView?
     var actionsPage: GitActionsView?
     var gitHost: LinvellGitHost?
-    weak var nativeWorkspace: NSView?
-    var onGitSidebar: ((Bool) -> Void)?
-    var onOpenToolsForRepository: ((String) -> Void)?
-    lazy var returnToGit = Theme.actionButton("Source Control",target:self,action:#selector(returnToGitWorkspace))
+    weak var panelHost: LinvellGitHost?
+    private var editorContent: NSView?
+    private var panelInfo: NSStackView?
+    private var pendingReviewPath: String?
+    private var embedded: Bool { editorContent != nil }
     var running: Bool { gitHost?.running == true || busy || actionsPage?.running == true }
     func shutdown() { gitHost?.shutdown(); gitHost = nil; autoFetchTimer?.invalidate(); repositoryRefresh?.invalidate(); repositoryRefresh = nil; actionsPage?.terminate() }
     let branchesTable = ResponsiveTableView()
@@ -146,10 +147,13 @@ final class GitWorkspace: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
     private var lineAction: NSButton!
     private var hunkControls: NSStackView!
     private var hunks: [GitHunk] = []
-    private var busy = false,generation = UUID(),refreshGeneration = UUID()
+    private var busy = false {
+        didSet { panelHost?.editorBusy = busy }
+    }
+    private var generation = UUID(),refreshGeneration = UUID()
     private var actions: [NSControl] = []
     convenience init(project: URL) { self.init(repository:GitRepository(root:project)) }
-    init(repository: GitRepository) {
+    init(repository: GitRepository, embedded:Bool = false) {
         self.repository = repository; workspaceDirectory = repository.directory
         let project = repository.root
         super.init(frame:.zero)
@@ -192,8 +196,7 @@ final class GitWorkspace: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
         let branchIcon = NSImageView()
         branchIcon.image = NSImage(systemSymbolName:"arrow.triangle.branch",accessibilityDescription:nil)
         branchIcon.contentTintColor = Theme.liveAccent
-        returnToGit.isHidden = true
-        let network = Theme.stack([returnToGit,branchIcon,caption,failureButton,NSView(),fetch,pull,push,tools,refresh],spacing:6)
+        let network = Theme.stack([branchIcon,caption,failureButton,NSView(),fetch,pull,push,tools,refresh],spacing:6)
         let header = Surface(Theme.panel)
         header.layer?.cornerRadius = 12
         Theme.pin(Theme.stack([network,Theme.stack([mode,NSView()])],orientation:.vertical,spacing:6),in:header,inset:10)
@@ -261,25 +264,32 @@ final class GitWorkspace: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
         otherPane.isHidden = true
         changeLists.layer?.cornerRadius = 10
         split.addArrangedSubview(changeLists); split.addArrangedSubview(diffPane)
-        let navigation = Surface(Theme.panel); navigation.layer?.cornerRadius = 12
-        let repoName = Theme.label(project.lastPathComponent,size:14,weight:.semibold); repoName.lineBreakMode = .byTruncatingMiddle
-        let branchColumn = NSTableColumn(identifier:NSUserInterfaceItemIdentifier("branches")); branchColumn.width = 180; branchColumn.resizingMask = .autoresizingMask
-        branchesTable.addTableColumn(branchColumn); branchesTable.headerView = nil; branchesTable.rowHeight = 30; branchesTable.dataSource = self; branchesTable.delegate = self
-        branchesTable.backgroundColor = Theme.livePanel; branchesTable.autoresizingMask = [.width]
-        branchesTable.target = self; branchesTable.doubleAction = #selector(activateSidebarRow)
-        sidebarScope.selectedSegment = 0
-        sidebarScope.target = self; sidebarScope.action = #selector(changeSidebarScope)
-        let branchScroll = ResponsiveScrollView(); branchScroll.documentView = branchesTable; branchScroll.hasVerticalScroller = true; branchScroll.drawsBackground = false
-        let manageWorktrees = button("Manage Worktrees…",#selector(browseWorktrees)); manageWorktreesControl = manageWorktrees; manageWorktrees.isHidden = !worktreesEnabled
-        Theme.pin(Theme.stack([repoName,button("Repositories…",#selector(browseRepositories)),sidebarScope,branchScroll,manageWorktrees,branches],orientation:.vertical,spacing:8),in:navigation,inset:12)
-        let details = Theme.stack([header,operations,historyControls,hunkControls,pages,commitBar],orientation:.vertical,spacing:8)
-        let content = NSView()
-        Theme.pin(details,in:content,inset:10)
-        let root = ResizablePanes(); root.firstMinimum = 150; root.secondMinimum = 540; root.position = 190
-        root.addArrangedSubview(navigation); root.addArrangedSubview(content)
-        nativeWorkspace = root
-        Theme.pin(root,in:self,inset:8)
-        for scroll in [list,branchScroll,otherScroll] {
+        if embedded {
+            // Only the document controls are mounted inside the SwiftUI repository view.
+            // The repository header and the sidebar stay owned by LinvellGitHost.
+            let info = Theme.stack([caption,failureButton,NSView()],spacing:6)
+            panelInfo = info
+            editorContent = Theme.stack([info,operations,historyControls,hunkControls,pages,commitBar],orientation:.vertical,spacing:8)
+        } else {
+            let navigation = Surface(Theme.panel); navigation.layer?.cornerRadius = 12
+            let repoName = Theme.label(project.lastPathComponent,size:14,weight:.semibold); repoName.lineBreakMode = .byTruncatingMiddle
+            let branchColumn = NSTableColumn(identifier:NSUserInterfaceItemIdentifier("branches")); branchColumn.width = 180; branchColumn.resizingMask = .autoresizingMask
+            branchesTable.addTableColumn(branchColumn); branchesTable.headerView = nil; branchesTable.rowHeight = 30; branchesTable.dataSource = self; branchesTable.delegate = self
+            branchesTable.backgroundColor = Theme.livePanel; branchesTable.autoresizingMask = [.width]
+            branchesTable.target = self; branchesTable.doubleAction = #selector(activateSidebarRow)
+            sidebarScope.selectedSegment = 0
+            sidebarScope.target = self; sidebarScope.action = #selector(changeSidebarScope)
+            let branchScroll = ResponsiveScrollView(); branchScroll.documentView = branchesTable; branchScroll.hasVerticalScroller = true; branchScroll.drawsBackground = false
+            let manageWorktrees = button("Manage Worktrees…",#selector(browseWorktrees)); manageWorktreesControl = manageWorktrees; manageWorktrees.isHidden = !worktreesEnabled
+            Theme.pin(Theme.stack([repoName,button("Repositories…",#selector(browseRepositories)),sidebarScope,branchScroll,manageWorktrees,branches],orientation:.vertical,spacing:8),in:navigation,inset:12)
+            let details = Theme.stack([header,operations,historyControls,hunkControls,pages,commitBar],orientation:.vertical,spacing:8)
+            let content = NSView()
+            Theme.pin(details,in:content,inset:10)
+            let root = ResizablePanes(); root.firstMinimum = 150; root.secondMinimum = 540; root.position = 190
+            root.addArrangedSubview(navigation); root.addArrangedSubview(content)
+            Theme.pin(root,in:self,inset:8)
+        }
+        for scroll in [list,branchesTable.enclosingScrollView,otherScroll].compactMap({ $0 }) {
             scroll.postsFrameChangedNotifications = true
             NotificationCenter.default.addObserver(self,selector:#selector(resizeTable(_:)),name:NSView.frameDidChangeNotification,object:scroll)
         }
@@ -299,6 +309,7 @@ final class GitWorkspace: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
         sidebarScope.setEnabled(worktreesEnabled,forSegment:1)
         updateMode()
         changeSide()
+        if embedded { return }
         reload()
         autoFetchTimer = Timer.scheduledTimer(withTimeInterval:15,repeats:true) { [weak self] _ in
             guard let self,NSApp.isActive,self.visibleGitHost == nil,self.window?.isVisible == true,!self.isHiddenOrHasHiddenAncestor else { return }
@@ -356,6 +367,7 @@ final class GitWorkspace: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
         diff.textColor = Theme.liveForeground
         branchesTable.reloadData(); otherChanges.reloadData()
         table.reloadData(); selectionChanged()
+        submodulePage?.table.reloadData()
         actionsPage?.refreshTheme()
     }
     private func iconButton(_ symbol: String,_ title: String,_ action: Selector) -> NSButton {
@@ -442,10 +454,103 @@ final class GitWorkspace: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
             selectionChanged()
         }
     }
-    func focusHistorySearch() { showEditorTools(); showCommitGraph(); window?.makeFirstResponder(historySearch) }
-    func showCommitGraph() { if let host = visibleGitHost { host.showHistory(); return }; mode.selectedSegment = 1; modeChanged() }
-    @objc func showSubmodules() { showEditorTools(); mode.selectedSegment = 2; modeChanged() }
-    @objc func showOperations() { showEditorTools(); mode.selectedSegment = 3; modeChanged() }
+    private func presentPanel(_ panel:GitEditorPanel,mode index:Int) {
+        mode.selectedSegment = index
+        modeChanged()
+        if let editorContent {
+            Theme.refreshViews(editorContent)
+            panelHost?.present(panel,content:editorContent)
+        }
+    }
+    func performEditorCommand(_ action:String,path:String?,host:LinvellGitHost) {
+        switch action {
+        case "submodules","addSubmodule","showGitSubmodules":
+            showSubmodules()
+            if let path { submodulePage?.reveal(path) }
+            if action == "addSubmodule",let page = submodulePage {
+                if page.window != nil { page.addModule() } else { page.addOnAppearance = true }
+            }
+        case "operations","showGitOperations": showOperations()
+        case "searchHistory": focusHistorySearch()
+        case "reviewHunks": showHunkReview()
+        case "reviewRepositoryFiles": openRepositoryReview()
+        case "reviewGitChanges": openChangesReview()
+        case "showGitJournal": openGitJournal()
+        case "showGitTools": browseTools()
+        case "reviewSettings": showGitSettings()
+        case "diffSettings": showDiffSettings()
+        case "external": browseExternalApplications()
+        case "showGitWorktrees": browseWorktrees()
+        case "finishGitWorktree":
+            let repo = repository
+            performResult("Reading repository…",{ try repo.worktrees() }) { [weak self] entries in
+                guard let self else { return }
+                self.worktrees = entries
+                if let path {
+                    if let entry = entries.dropFirst().first(where:{ $0.path == path && !$0.prunable && !$0.locked && !$0.branch.isEmpty }) {
+                        self.finishWorktree(entry)
+                    }
+                } else { self.finishWorktreeFromMenu() }
+            }
+        case "references","compareRefs","cleanWorktrees":
+            let repo = repository
+            performResult("Reading repository…",{
+                try repo.run(["for-each-ref","--format=%(refname)","refs/heads/","refs/remotes/","refs/tags/"])
+            }) { [weak self] refs in
+                guard let self else { return }
+                self.references = refs.split(whereSeparator:\.isNewline).map { GitReference(fullName:String($0)) }
+                self.branchNames = self.references.filter { $0.category == "Local Branches" }.map(\.name)
+                if action == "references" { self.browseReferences() }
+                else if action == "cleanWorktrees" { self.browseMergedWorktrees() }
+                else { self.compareReferences() }
+            }
+        case "repositories": onRepositories?()
+        case "snippets": browseSnippets()
+        case "template": insertCommitTemplate()
+        case "openGitTerminal": openTerminalFromMenu()
+        case "jumpToGitHead": jumpToHead()
+        case "expandGitDirectories","collapseGitDirectories":
+            showHunkReview()
+            expandDirectoriesFromMenu(action == "expandGitDirectories")
+        case "renameGitBranch": openOperation("Rename Selected Branch",values:["Branch":host.currentBranch])
+        case "mergeGitBranch": mergeBranchFromMenu()
+        case "showGitShortcuts": shortcutsFromMenu()
+        case "checkoutGitCommit","revertGitCommit":
+            if let hash = host.commitHash {
+                openOperation(action == "checkoutGitCommit" ? "Checkout Commit" : "Revert Commit",values:["Revision":hash])
+            }
+        default: break
+        }
+    }
+
+    func showHunkReview() {
+        if let host = panelHost,host.activePanel != .review {
+            pendingReviewPath = host.selectedFilePath
+            side.selectedSegment = host.fileIsStaged ? 1 : 0
+            changeSide()
+        }
+        presentPanel(.review,mode:0)
+        reload()
+    }
+    func focusHistorySearch() {
+        presentPanel(.history,mode:1)
+        reload()
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.window?.makeFirstResponder(self.historySearch)
+        }
+    }
+    func showCommitGraph() { if let host = panelHost { host.showHistory(); return }; mode.selectedSegment = 1; modeChanged() }
+    @objc func showSubmodules() {
+        let existing = submodulePage
+        presentPanel(.submodules,mode:2)
+        existing?.reload()
+    }
+    @objc func showOperations() { presentPanel(.operations,mode:3) }
+    func repositoryChanged() {
+        if !embedded || mode.selectedSegment < 2 { reload() }
+        panelHost?.refresh()
+    }
     @objc private func modeChanged() {
         updateMode()
         reloadRows()
@@ -595,14 +700,20 @@ final class GitWorkspace: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
         commit.isEnabled = !busy && working && changes.contains(where:\.staged) && !changes.contains(where:\.conflicted)
             && !message.stringValue.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty
     }
+    private func sameRepository(_ other:GitRepository) -> Bool {
+        if repository.remote != nil { return repository.directory == other.directory }
+        return repository.root.resolvingSymlinksInPath().path == other.root.resolvingSymlinksInPath().path
+    }
+
     private func updateMode() {
+        panelInfo?.isHidden = mode.selectedSegment >= 2
         historyControls.isHidden = mode.selectedSegment != 1
         changesControls.isHidden = mode.selectedSegment != 0; commitControls.isHidden = mode.selectedSegment != 0 || UserDefaults.standard.object(forKey:"git.showCommitMessageArea") as? Bool == false; hunkControls.isHidden = true
         pages.subviews.forEach { $0.removeFromSuperview() }
         if mode.selectedSegment == 3 {
-            if let actionsPage,actionsPage.repository.directory != repository.directory,!actionsPage.running { self.actionsPage = nil }
+            if let actionsPage,!sameRepository(actionsPage.repository),!actionsPage.running { self.actionsPage = nil }
             if actionsPage == nil {
-                let page = GitActionsView(repository:repository); page.onChange = { [weak self] in self?.reload() }
+                let page = GitActionsView(repository:repository); page.onChange = { [weak self] in self?.repositoryChanged() }
                 page.onWorktreeManagement = { [weak self] in self?.browseWorktrees() }
                 page.onFetchSuccess = { [weak self] in guard let self else { return }; GitAutoFetchScheduler.shared.recordSuccess(self.location) }
                 page.onBusyChange = { [weak self] value in
@@ -613,10 +724,10 @@ final class GitWorkspace: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
             }
             Theme.pin(actionsPage!,in:pages)
         } else if mode.selectedSegment == 2 {
-            if submodulePage == nil || submodulePage?.repository.directory != repository.directory {
+            if submodulePage.map({ !sameRepository($0.repository) }) ?? true {
                 let page = GitSubmoduleView(repository:repository)
                 page.onOpenRepository = { [weak self] in self?.onOpenRepository?($0) }
-                page.onChange = { [weak self] in self?.reload() }
+                page.onChange = { [weak self] in self?.repositoryChanged() }
                 page.onMore = { [weak self] path in
                     self?.showOperations(); self?.actionsPage?.selectOperation("Submodule — Initialize",path:path)
                 }
@@ -675,9 +786,12 @@ final class GitWorkspace: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
                 switch result {
                 case .failure(let error):
                     self.caption.stringValue = L.text(error.localizedDescription)
+                    if self.embedded && self.panelInfo?.window == nil,let window = self.window {
+                        Theme.errorAlert(error).beginSheetModal(for:window)
+                    }
                     self.failedOperation = operation
                     self.failureButton.isHidden = false
-                case .success(let value): completion(value); self.reload()
+                case .success(let value): completion(value); self.repositoryChanged()
                 }
             }
         }
@@ -713,10 +827,11 @@ final class GitWorkspace: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
                 switch result {
                 case .success(let (changes,commits,branch,refs,worktrees,repo,incoming,outgoing,counts,stat)):
                     let oldRow = self.table.selectedRow
-                    let path = self.selectedChange?.path
+                    let path = self.pendingReviewPath ?? self.selectedChange?.path
+                    self.pendingReviewPath = nil
                     let hash = self.selectedCommit?.hash
                     self.repository = repo
-                    self.installRepositoryRefresh()
+                    if !self.embedded { self.installRepositoryRefresh() }
                     self.stagedSummary.stringValue = L.format("%d files · +%d · −%d",stat.files,stat.insertions,stat.deletions)+(stat.binaryFiles > 0 ? " · "+L.format("%d binary",stat.binaryFiles) : "")
                     self.incomingCommits = incoming; self.outgoingCommits = outgoing
                     self.pullControl?.title = L.text("Pull")+(counts.count == 2 ? " ↓"+String(counts[1]) : "")
@@ -733,7 +848,7 @@ final class GitWorkspace: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
                     self.side.setLabel(L.text("Working Tree")+" (\(changes.filter(\.unstaged).count))",forSegment:0)
                     self.side.setLabel(L.text("Staged")+" (\(changes.filter(\.staged).count))",forSegment:1)
                     self.caption.stringValue = (branch.isEmpty ? L.text("Detached HEAD") : branch)+" · "+L.format("%d changed files",changes.count)
-                    if self.mode.selectedSegment >= 2 { self.updateMode() }
+                    if self.mode.selectedSegment >= 2 && !self.embedded { self.updateMode() }
                     if self.historyQuery.isEmpty { self.reloadRows(preferredRow:oldRow,path:path,hash:hash) }
                     else { self.searchHistory(reset:true) }
                 case .failure(let error):
@@ -1020,7 +1135,12 @@ final class GitWorkspace: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
     }
 
     func canPerformMenuAction(_ action: String) -> Bool {
-        if let host = visibleGitHost { return host.canPerformCommand(action) }
+        if embedded && Self.selectionCommands.contains(action) {
+            guard let panel = panelHost?.activePanel,panel == .review || panel == .history else { return false }
+            if action == "stageGitFile" && side.selectedSegment != 0 { return false }
+            if action == "unstageGitFile" && side.selectedSegment != 1 { return false }
+        }
+        if let host = visibleGitHost,host.activePanel == nil { return host.canPerformCommand(action) }
         switch action {
         case "commitGitChanges": return commit.isEnabled
         case "stageGitChanges": return stageAll.isEnabled
@@ -1216,6 +1336,7 @@ final class GitWorkspace: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
         options += [
             PickerOption(title:L.text(groupFiles ? "Show Flat File List" : "Group Files by Folder"),detail:"") { [weak self] in
                 guard let self else { return }
+                if self.embedded { self.showHunkReview() }
                 UserDefaults.standard.set(!self.groupFiles,forKey:"git.groupChangedFiles")
                 self.reloadRows(path:self.selectedChange?.path)
             },
@@ -1225,6 +1346,7 @@ final class GitWorkspace: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
             PickerOption(title:L.text("Review Changed Files…"),detail:"") { [weak self] in self?.browseWorkingChanges() },
             PickerOption(title:L.text("Clean Up Merged Worktrees…"),detail:"") { [weak self] in self?.browseMergedWorktrees() },
             PickerOption(title:L.text("Toggle Diff Line Wrapping"),detail:"") { [weak self] in
+                if self?.embedded == true { self?.showHunkReview() }
                 self?.toggleDiffWrapping()
             },
             PickerOption(title:L.text("Jump to HEAD"),detail:"") { [weak self] in self?.jumpToHead() },
@@ -1253,6 +1375,7 @@ final class GitWorkspace: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
         }
     }
     private func insertCommitTemplate() {
+        if embedded { showHunkReview() }
         let repo = repository,existing = message.stringValue
         DispatchQueue.global(qos:.userInitiated).async { [weak self] in
             let result = Result { try repo.commitTemplate() }
@@ -1271,6 +1394,7 @@ final class GitWorkspace: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
         }
     }
     func jumpToHead() {
+        if embedded { presentPanel(.history,mode:1) }
         let repo = repository
         mode.selectedSegment = 1; historySearch.stringValue = ""; searchHistory(reset:true); modeChanged()
         DispatchQueue.global(qos:.userInitiated).async { [weak self] in
@@ -1399,7 +1523,7 @@ final class GitWorkspace: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
             canRemove:{ [weak self] in self?.onCanRemoveWorktree?($0) != false },
             onOpen:{ [weak self] in self?.onOpenWorktree?($0) },
             onOpenFile:{ [weak self] repo,path in self?.onOpenMergeFile?(repo,path) },
-            onChanged:{ [weak self] in self?.reload() },onRelocated:{ [weak self] in self?.onWorktreeRelocated?($0,$1) })
+            onChanged:{ [weak self] in self?.repositoryChanged() },onRelocated:{ [weak self] in self?.onWorktreeRelocated?($0,$1) })
     }
 
     private func showWorktreeConflicts(_ merge: GitWorktreeMerge) {
@@ -1588,6 +1712,7 @@ private extension GitWorkspace {
     }
 
     private func insertSnippet(_ value: String) {
+        if embedded { showHunkReview() }
         UserDefaults.standard.set(true,forKey:"git.showCommitMessageArea")
         mode.selectedSegment = 0; modeChanged()
         message.stringValue += (message.stringValue.isEmpty ? "" : "\n")+value
@@ -1777,6 +1902,6 @@ private extension GitWorkspace {
         guard let window else { return }
         cleanupPanel = GitWorktreeCleanupPanel(repository:repository,target:target,owner:window,canRemove:{ [weak self] path in
             self?.onCanRemoveWorktree?(path) != false
-        },onRemoved:{ [weak self] in self?.reload() },onWorktreeRemoved:{ [weak self] in self?.onWorktreeRelocated?($0,nil) })
+        },onRemoved:{ [weak self] in self?.repositoryChanged() },onWorktreeRemoved:{ [weak self] in self?.onWorktreeRelocated?($0,nil) })
     }
 }

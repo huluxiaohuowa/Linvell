@@ -26,24 +26,34 @@ final class GitSubmoduleView: NSView, NSTableViewDataSource, NSTableViewDelegate
         table.target = self; table.doubleAction = #selector(openRepository); table.setAccessibilityLabel(L.text("Git submodules"))
         let scroll = ResponsiveScrollView(); scroll.documentView = table; scroll.hasVerticalScroller = true; scroll.drawsBackground = false
         updateButton = button("Initialize / Update",#selector(updateSelected)); openButton = button("Open Repository",#selector(openRepository))
-        let first = Theme.stack([button("Add Submodule…",#selector(addModule)),button("Refresh",#selector(reload)),NSView()],spacing:8)
+        let first = Theme.stack([button("Add Submodule…",#selector(addModule)),button("Refresh",#selector(reload))],spacing:8)
         let all = Theme.stack([button("Initialize / Update All",#selector(updateAll)),button("More Operations…",#selector(moreOperations)),NSView()],spacing:8)
-        let actions = Theme.stack([updateButton,button("Sync URLs",#selector(syncSelected)),NSView()],spacing:8)
+        let actions = Theme.stack([updateButton,button("Sync URLs",#selector(syncSelected))],spacing:8)
         let reference = Theme.stack([button("Stage Reference",#selector(stageReference)),openButton,NSView()],spacing:8)
-        let advanced = Theme.stack([button("Tracking Branch…",#selector(changeBranch)),button("Change URL…",#selector(changeURL)),NSView()],spacing:8)
+        let advanced = Theme.stack([button("Tracking Branch…",#selector(changeBranch)),button("Change URL…",#selector(changeURL))],spacing:8)
         let removal = Theme.stack([button("Update to Branch Tip…",#selector(updateRemote)),button("Remove…",#selector(removeSelected)),NSView()],spacing:8)
         let help = NSTextField(wrappingLabelWithString:L.text("Update checks out the commit recorded by the parent repository. Stage Reference records a changed submodule commit; commit it in the parent repository. Local changes are never force-discarded.")); help.font = .systemFont(ofSize:12); help.textColor = Theme.liveSecondary
         let outer = ResponsiveScrollView(); outer.hasVerticalScroller = true; outer.drawsBackground = false
         let document = SubmoduleDocument(); document.translatesAutoresizingMaskIntoConstraints = false; outer.documentView = document
         Theme.pin(outer,in:self)
-        scroll.heightAnchor.constraint(equalToConstant:260).isActive = true
-        Theme.pin(Theme.stack([first,all,search,recursive,scroll,detail,actions,reference,advanced,removal,help,caption],orientation:.vertical,spacing:10),in:document)
+        scroll.heightAnchor.constraint(greaterThanOrEqualToConstant:175).isActive = true
+        let height = scroll.heightAnchor.constraint(equalToConstant:230)
+        height.priority = .init(100)
+        height.isActive = true
+        let bar = Theme.stack([first,all],spacing:8)
+        let filterBar = Theme.stack([search,recursive],spacing:10)
+        bar.heightAnchor.constraint(equalToConstant:30).isActive = true
+        filterBar.heightAnchor.constraint(equalToConstant:26).isActive = true
+        let primary = Theme.stack([actions,reference],spacing:12)
+        let secondary = Theme.stack([advanced,removal],spacing:12)
+        Theme.pin(Theme.stack([bar,filterBar,scroll,detail,primary,secondary,help,caption],orientation:.vertical,spacing:10),in:document)
         document.widthAnchor.constraint(equalTo:outer.contentView.widthAnchor).isActive = true
         document.heightAnchor.constraint(greaterThanOrEqualTo:outer.contentView.heightAnchor).isActive = true
         reload()
     }
     required init?(coder: NSCoder) { fatalError() }
     private func button(_ title: String,_ selector: Selector) -> NSButton { let button = Theme.actionButton(title,target:self,action:selector); controls.append(button); return button }
+    func tableView(_ tableView:NSTableView,rowViewForRow row:Int) -> NSTableRowView? { GitSelectionRow() }
     func numberOfRows(in tableView: NSTableView) -> Int { filtered.count }
     func tableView(_ tableView: NSTableView,viewFor tableColumn: NSTableColumn?,row: Int) -> NSView? {
         let id = NSUserInterfaceItemIdentifier("submodule-row"),module = filtered[row]
@@ -58,11 +68,29 @@ final class GitSubmoduleView: NSView, NSTableViewDataSource, NSTableViewDelegate
     }
     func tableViewSelectionDidChange(_ notification: Notification) { updateSelection() }
     func controlTextDidChange(_ notification: Notification) { filter() }
+    private var pendingPath: String?
+    var addOnAppearance = false
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil && addOnAppearance {
+            addOnAppearance = false
+            DispatchQueue.main.async { [weak self] in self?.addModule() }
+        }
+    }
+    func reveal(_ path:String) {
+        pendingPath = path
+        search.stringValue = ""
+        filter()
+    }
     private func filter() {
-        let path = selected?.path,query = search.stringValue
+        let path = pendingPath ?? selected?.path,query = search.stringValue
         filtered = modules.filter { query.isEmpty || $0.path.localizedCaseInsensitiveContains(query) || $0.url.localizedCaseInsensitiveContains(query) }
         table.reloadData()
         if let row = filtered.firstIndex(where:{ $0.path == path }) ?? (filtered.isEmpty ? nil : 0) { table.selectRowIndexes(IndexSet(integer:row),byExtendingSelection:false) }
+        if let pendingPath,selected?.path == pendingPath {
+            self.pendingPath = nil
+            table.scrollRowToVisible(table.selectedRow)
+        }
         updateSelection()
     }
     private func updateSelection() {

@@ -56,7 +56,7 @@ extension GitWorkspace {
         showGitPicker(ref.name,options)
     }
 
-    private func compareReferences() {
+    func compareReferences() {
         guard let window else { return }
         let refs = ["HEAD"]+references.map(\.fullName)
         let selection = GitComparisonSelection(refs:refs)
@@ -78,7 +78,7 @@ extension GitWorkspace {
             onOpen:{ [weak self] in self?.onOpenWorktree?($0) },onRelocated:{ [weak self] old,new in
                 guard let self else { return }
                 let location: WorkspaceSession = self.repository.remote.map { .ssh(host:$0.host,path:old) } ?? .local(path:old)
-                if let error = GitRepositoryOrganization.relocate(location,to:new) { let alert = GitNativeSheet.alert(owner:window); alert.messageText = L.text("Worktree Metadata"); alert.informativeText = error; alert.runModal() }; self.onWorktreeRelocated?(old,new); self.reload()
+                if let error = GitRepositoryOrganization.relocate(location,to:new) { let alert = GitNativeSheet.alert(owner:window); alert.messageText = L.text("Worktree Metadata"); alert.informativeText = error; alert.runModal() }; self.onWorktreeRelocated?(old,new); self.repositoryChanged()
             },onFinish:{ [weak self] in self?.finishWorktree($0) })
     }
 
@@ -138,14 +138,16 @@ extension GitWorkspace {
 
 extension WorkspaceController {
     private func withGitWorkspace(_ name: String = #function,_ action: (GitWorkspace) -> Void) {
-        if gitWorkspaceView == nil || editors.arrangedSubviews.first !== gitWorkspaceView { gitWorkspace() }
+        if displayedGitHost == nil && (gitWorkspaceView == nil || editors.arrangedSubviews.first !== gitWorkspaceView) { gitWorkspace() }
+        if routeEditorGitCommand(String(name.prefix { $0 != "(" })) { return }
         guard let git = gitWorkspaceView,editors.arrangedSubviews.first === git,!git.running else { return }
-        guard !git.routeGitMenu(String(name.prefix { $0 != "(" })) else { return }
         action(git)
     }
 
     @objc func showGitCommitGraph() { withGitWorkspace { $0.showCommitGraph() } }
     @objc func showGitReferences() { withGitWorkspace { $0.browseReferences() } }
+    @objc func showGitSubmodules() { withGitWorkspace { $0.showSubmodules() } }
+    @objc func showGitOperations() { withGitWorkspace { $0.showOperations() } }
     @objc func showGitWorktrees() { withGitWorkspace { $0.browseWorktrees() } }
     @objc func showGitTools() { withGitWorkspace { $0.browseTools() } }
     @objc func reviewRepositoryFiles() { withGitWorkspace { $0.openRepositoryReview() } }

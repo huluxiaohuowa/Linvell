@@ -33,7 +33,35 @@ public final class LinvellGitHost: NSView {
         editor.selection = Color(nsColor:selection)
     }
 
-    public var onTools: ((String) -> Void)?
+    public var onCommand: ((String,String?) -> Void)?
+    public var activePanel: GitEditorPanel? { session.editorPanel }
+    public var editorBusy: Bool {
+        get { session.editorBusy }
+        set { session.editorBusy = newValue }
+    }
+    public func present(_ panel:GitEditorPanel,content:NSView) {
+        session.editorContent = content
+        session.editorPanel = panel
+    }
+    public func dismissPanel() { session.dismissPanel() }
+    public func invoke(_ action:String,path:String? = nil) {
+        guard !running,selectedPath != nil else { return }
+        onCommand?(action,path)
+    }
+    public func openLocalRepository(_ path:String) {
+        guard !running else { return }
+        selectRepository(path)
+    }
+    private func selectRepository(_ path:String) {
+        let root = WorktreePathHelper.canonicalPath(path)
+        let repo = store.repositories.first(where:{ WorktreePathHelper.canonicalPath($0.path) == root })
+            ?? SavedRepository(name:(root as NSString).lastPathComponent,path:root,groupId:nil)
+        if !store.repositories.contains(where:{ $0.id == repo.id }) {
+            store.repositories.append(repo)
+            store.saveCatalog()
+        }
+        store.openRepository(repo.id,in:session)
+    }
     public var onOpen: ((URL) -> Void)?
     public var canRelocate: ((String) -> Bool)?
     public var didRelocate: ((String,String?) -> Void)?
@@ -69,18 +97,8 @@ public final class LinvellGitHost: NSView {
         super.init(frame:.zero)
         session.host = self
         store.activeWindowId = session.id
-        if let path {
-            let root = WorktreePathHelper.canonicalPath(path)
-            let repo: SavedRepository
-            if let existing = store.repositories.first(where:{ WorktreePathHelper.canonicalPath($0.path) == root }) {
-                repo = existing
-            } else {
-                repo = SavedRepository(name:(root as NSString).lastPathComponent,path:root,groupId:nil)
-                store.repositories.append(repo)
-                store.saveCatalog()
-            }
-            store.openRepository(repo.id,in:session)
-        } else { session.selectedDestination = .dashboard }
+        if let path { selectRepository(path) }
+        else { session.selectedDestination = .dashboard }
         let view = NSHostingView(rootView: EmbeddedWorkspace(store:store,session:session))
         view.sizingOptions = []
         view.autoresizingMask = [.width,.height]
@@ -98,15 +116,22 @@ public final class LinvellGitHost: NSView {
               let repo = store.repositories.first(where:{ $0.id == id }) else { return nil }
         return store.workspaceModel(for:repo)
     }
+    public var currentBranch:String { model?.statusSummary.currentBranch ?? "" }
+    public var selectedFilePath:String? { model?.selectedFile?.path }
+    public var fileIsStaged:Bool { model?.selectedFileIsStaged == true }
     public var commitHash: String? { model?.selectedCommit?.hash }
-    public var running: Bool { store.hasBusyRepository(in:session) }
-    public func showHistory() { model?.selectedTab = .history }
-    public func showChanges() { model?.selectedTab = .changes }
+    public var running: Bool { editorBusy || store.hasBusyRepository(in:session) }
+    public func showHistory() { dismissPanel(); model?.selectedTab = .history }
+    public func showChanges() { dismissPanel(); model?.selectedTab = .changes }
     public func refresh() {
+        session.moduleRevision += 1
         if let model { Task { await model.refreshAll() } }
         else { Task { await store.refreshAllStatuses() } }
     }
     public func shutdown() {
+        dismissPanel()
+        editorBusy = false
+        onCommand = nil
         sidebarView.removeFromSuperview()
         session.host = nil
         store.releaseEditor(session)
@@ -129,6 +154,7 @@ private struct EmbeddedWorkspace: View {
             if sidebar { SidebarView() }
             else { MainView(session:session) }
         }
+        .disabled(session.editorBusy && sidebar)
         .environment(store)
         .environment(session)
         .environment(\.appLanguage,store.settings.language)
@@ -177,7 +203,10 @@ extension LinvellGitHost {
         case "openGitSettings": store.presentSettings()
         case "showGitChanges": showChanges()
         case "showGitCommitGraph": showHistory()
-        case "showGitReferences","browseGitStashes": model.selectedTab = .branches
+        case "showGitReferences","browseGitStashes":
+            dismissPanel()
+            model.branchesSubTab = action == "browseGitStashes" ? .stashes : .branches
+            model.selectedTab = .branches
         case "createGitBranch": model.showCreateBranchSheet = true
         case "createGitTag": model.showCreateTagSheet = true
         case "stashGitChanges": model.showSaveStashSheet = true
@@ -187,7 +216,7 @@ extension LinvellGitHost {
                 model.openCompare(base:.commit(base),target:.commit(target))
             } else { model.openDefaultCompare() }
         case "amendGitCommit":
-            model.selectedTab = .changes
+            showChanges()
             Task { await model.toggleAmend(true) }
         case "showGitInFinder": NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath:model.repository.path)])
         case "commitGitChanges": Task { await model.submitCommit() }
@@ -216,7 +245,7 @@ extension LinvellGitHost {
 
 extension LinvellGitHost {
     public func handleShortcut(_ event: NSEvent) -> Bool {
-        guard let window,window.isKeyWindow,window.attachedSheet == nil,
+        guard !editorBusy,let window,window.isKeyWindow,window.attachedSheet == nil,
               (window.firstResponder as? NSTextView)?.hasMarkedText() != true else { return false }
         let flags = event.modifierFlags.intersection([.command,.control,.option,.shift])
         let key = event.charactersIgnoringModifiers?.lowercased() ?? ""
@@ -226,15 +255,15 @@ extension LinvellGitHost {
         case (.command,"2"): session.selectedDestination = .globalStats
         case (.command,"\\"): onToggleSidebar?()
         case (.command,","): store.presentSettings()
-        case (.command,"r"): Task { await store.refreshAllStatuses() }; refresh()
+        case (.command,"r"): if selectedPath != nil { invoke("refreshGitRepository") } else { refresh() }
         case ([.command,.option],"b"): store.showRepoRefDrawer.toggle(); if store.showRepoRefDrawer { onRevealSidebar?() }
         case ([.command,.shift],"["): store.selectAdjacentOpenTab(delta:-1,in:session)
         case ([.command,.shift],"]"): store.selectAdjacentOpenTab(delta:1,in:session)
         case (.control,"\t"): store.switchToPreviousRepository(in:session)
-        case (.option,"1"): model?.selectedTab = .changes
-        case (.option,"2"): model?.selectedTab = .history
-        case (.option,"3"): model?.selectedTab = .branches
-        case (.option,"4"): model?.selectedTab = .stats
+        case (.option,"1"): showChanges()
+        case (.option,"2"): showHistory()
+        case (.option,"3"): dismissPanel(); model?.selectedTab = .branches
+        case (.option,"4"): dismissPanel(); model?.selectedTab = .stats
         default: return false
         }
         return true

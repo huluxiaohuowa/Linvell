@@ -18,6 +18,7 @@ struct RepositoryWorkspaceView: View {
 
             VStack(spacing: 0) {
                 workspaceHeader(density: headerDensity)
+                    .disabled(session.editorBusy)
                     .padding(.horizontal, 16)
                     .padding(.top, 12)
                     .padding(.bottom, 12)
@@ -68,6 +69,23 @@ struct RepositoryWorkspaceView: View {
                     }
                     .glassCard(cornerRadius: 22, padding: 32)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if session.selectedDestination == .repository(repository.id),
+                          let panel = session.editorPanel,let content = session.editorContent {
+                    VStack(spacing:8) {
+                        HStack {
+                            Text(panel.title(lang)).font(.system(size:13,weight:.semibold))
+                            Spacer()
+                            Button { session.dismissPanel() } label: {
+                                Image(systemName:"xmark.circle.fill")
+                            }
+                            .buttonStyle(.plain)
+                            .help(lang.t("返回仓库视图","Return to Repository"))
+                            .disabled(session.editorBusy)
+                        }
+                        EditorPanelContent(content:content).id(ObjectIdentifier(content))
+                    }
+                    .glassCard(cornerRadius:16,padding:12)
+                    .padding(.horizontal,16).padding(.bottom,12)
                 } else {
                     Group {
                         switch model.selectedTab {
@@ -193,7 +211,7 @@ struct RepositoryWorkspaceView: View {
                                     }
                                     Button {
                                         model.branchesSubTab = .worktrees
-                                        model.selectedTab = .branches
+                                        session.dismissPanel(); model.selectedTab = .branches
                                     } label: {
                                         Label(lang.t("管理所有工作树", "Manage Worktrees"), systemImage: "rectangle.stack")
                                     }
@@ -391,7 +409,7 @@ struct RepositoryWorkspaceView: View {
                             model.showRepoSettingsSheet = true
                         }
                         WorkspaceIconPillButton(symbol: "arrow.clockwise", compact: isCompact, help: lang.t("刷新", "Refresh")) {
-                            Task { await model.refreshAll() }
+                            session.host?.invoke("refreshGitRepository")
                         }
                     }
                     .padding(3)
@@ -405,7 +423,10 @@ struct RepositoryWorkspaceView: View {
             HStack(spacing: isCompact ? 7 : 10) {
                 GlassPillSegmentedControl(
                     options: WorkspaceTab.allCases,
-                    selection: $model.selectedTab,
+                    selection: Binding(get:{model.selectedTab},set:{ tab in
+                        session.dismissPanel()
+                        model.selectedTab = tab
+                    }),
                     label: { tab in
                         if tab == .changes && model.statusSummary.totalDirtyCount > 0 {
                             return "\(tab.title(in: lang)) (\(model.statusSummary.totalDirtyCount))"
@@ -413,10 +434,11 @@ struct RepositoryWorkspaceView: View {
                         return tab.title(in: lang)
                     },
                     icon: { $0.icon },
+                    showSelection: session.editorPanel == nil,
                     size: isCompact ? .compact : .regular
                 )
 
-                if model.selectedTab == .changes || model.selectedTab == .history {
+                if session.host != nil {
                     GlassFilterTogglePill(
                         title: lang.t("分支栏", "Refs"),
                         icon: "sidebar.squares.leading",
@@ -434,15 +456,11 @@ struct RepositoryWorkspaceView: View {
                     .help(lang.t("显示/隐藏分支与贮藏侧栏 (⌥⌘B)", "Show/Hide Branches & Stashes Drawer (⌥⌘B)"))
                 }
 
-                if let host = session.host {
-                    GlassCircleIconButton(symbol:"wrench.and.screwdriver",size:28,iconSize:12,
-                                          help:lang.t("编辑器工具","Editor Tools")) {
-                        host.onTools?(repository.path)
-                    }
-                    .disabled(host.running)
+                if session.host != nil {
+                    EditorPanelCommands()
                 }
 
-                if model.selectedTab == .history {
+                if model.selectedTab == .history && session.editorPanel == nil {
                     HistoryPaneFocusSwitcher(
                         focus: $model.historyLayout.focus,
                         compact: isCompact
@@ -550,7 +568,7 @@ struct RepositoryWorkspaceView: View {
 
             if hasConflicts && model.selectedTab != .changes {
                 Button(lang.t("前往解决", "Resolve")) {
-                    model.selectedTab = .changes
+                    session.dismissPanel(); model.selectedTab = .changes
                     model.selectFirstConflictedFile()
                 }
                 .buttonStyle(GlassSecondaryButtonStyle(tint: Color(hex: 0xEF4444), size: .compact))

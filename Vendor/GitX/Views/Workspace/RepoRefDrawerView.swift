@@ -11,7 +11,10 @@ struct RepoRefDrawerView: View {
     @State private var remoteExpanded = false
     @State private var stashesExpanded = true
     @State private var tagsExpanded = false
+    @Environment(WindowSession.self) private var session
     @State private var worktreesExpanded = false
+    @State private var modulesExpanded = false
+    @State private var modulePaths: [String] = []
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -54,6 +57,57 @@ struct RepoRefDrawerView: View {
                     ForEach(model.worktrees) { worktree in
                         worktreeRow(worktree)
                     }
+                }
+            }
+
+            if let host = session.host {
+                VStack(spacing:3) {
+                    HStack(spacing:5) {
+                        Button { modulesExpanded.toggle() } label: {
+                            Image(systemName:modulesExpanded ? "chevron.down" : "chevron.right")
+                                .font(.system(size:8.5,weight:.bold)).frame(width:10).foregroundStyle(.tertiary)
+                        }
+                        Button {
+                            modulesExpanded = true
+                            host.invoke("submodules")
+                        } label: {
+                            HStack(spacing:5) {
+                                Image(systemName:"shippingbox").foregroundStyle(.orange)
+                                Text(lang.t("子模块","Submodules"))
+                                Text(String(modulePaths.count)).foregroundStyle(.tertiary)
+                                Spacer(minLength:0)
+                            }.contentShape(Rectangle())
+                        }
+                        GlassCircleIconButton(symbol:"plus",size:22,iconSize:10,
+                            help:lang.t("添加子模块","Add Submodule")) { host.invoke("addSubmodule") }
+                    }
+                    .buttonStyle(.plain).font(.system(size:11,weight:.semibold))
+                    .foregroundStyle(.secondary).padding(.horizontal,4).padding(.vertical,2)
+                    .background(session.editorPanel == .submodules ? GitXTheme.editor.selection : Color.clear,
+                                in:RoundedRectangle(cornerRadius:6))
+                    if modulesExpanded {
+                        ForEach(modulePaths,id:\.self) { path in
+                            Button { host.invoke("submodules",path:path) } label: {
+                                Label(path,systemImage:"folder").lineLimit(1).truncationMode(.middle)
+                                    .frame(maxWidth:.infinity,alignment:.leading).contentShape(Rectangle())
+                            }
+                            .font(.system(size:11.5)).buttonStyle(.plain).help(path)
+                            .padding(.leading,18).padding(.vertical,3)
+                        }
+                    }
+                }
+                .onChange(of:session.editorPanel,initial:true) { _,panel in
+                    if panel == .submodules { modulesExpanded = true }
+                }
+                .task(id:session.moduleRevision) {
+                    let root = model.repository.path
+                    guard FileManager.default.fileExists(atPath:root+"/.gitmodules") else { modulePaths = []; return }
+                    let result = try? await GitRunner.shared.run(args:["config","-z","--file",".gitmodules","--get-regexp",#"^submodule\..*\.path$"#],in:root)
+                    guard !Task.isCancelled else { return }
+                    modulePaths = (result?.stdout ?? "").split(separator:"\0").compactMap { field -> String? in
+                        guard let newline = field.firstIndex(of:"\n") else { return nil }
+                        return String(field[field.index(after:newline)...])
+                    }.sorted()
                 }
             }
 
@@ -435,6 +489,12 @@ struct RepoRefDrawerView: View {
                 }
             )))
             if !worktree.isMain {
+                if !worktree.isPrunable && !worktree.isLocked,let host = session.host {
+                    entries.append(.action(GlassMenuAction(
+                        title:lang.t("完成工作树…","Finish Worktree…"),icon:"checkmark.circle",
+                        tint:GitXTheme.editor.accent,action:{ host.invoke("finishGitWorktree",path:worktree.path) }
+                    )))
+                }
                 entries.append(.divider())
                 if worktree.isLocked {
                     entries.append(.action(GlassMenuAction(
@@ -495,6 +555,7 @@ struct RepoRefDrawerView: View {
         }
         .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
         .onTapGesture {
+            session.dismissPanel()
             model.branchesSubTab = .stashes
             model.selectedTab = .branches
             Task { await model.selectStash(stash) }

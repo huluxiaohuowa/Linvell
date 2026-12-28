@@ -224,6 +224,7 @@ struct GlassPillSegmentedControl<Option: Hashable & Identifiable>: View {
     @Binding var selection: Option
     let label: (Option) -> String
     var icon: ((Option) -> String)? = nil
+    var showSelection = true
     var fullWidth: Bool = false
     var size: GlassPillSize = .regular
 
@@ -236,7 +237,7 @@ struct GlassPillSegmentedControl<Option: Hashable & Identifiable>: View {
                 GlassSegmentedOptionButton(
                     title: label(option),
                     icon: icon?(option),
-                    isSelected: selection == option,
+                    isSelected: showSelection && selection == option,
                     fullWidth: fullWidth,
                     size: size,
                     namespace: namespace

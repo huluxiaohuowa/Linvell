@@ -17,7 +17,7 @@ struct MainView: View {
             GitXTheme.canvasBackground(scheme:scheme)
             VStack(spacing: 0) {
                 if session.openTabRepoIds.count > 1 {
-                    ActiveRepoTabBar()
+                    ActiveRepoTabBar().disabled(session.editorBusy)
                 }
 
                 ZStack {
