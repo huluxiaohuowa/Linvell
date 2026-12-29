@@ -203,7 +203,10 @@ extension HistoryPaneTests {
         }
         let host = NSHostingView(rootView: graph())
         window.contentView = host
-        defer { window.contentView = nil }
+        // Mount an actual window so SwiftUI receives layout transactions on CI.
+        window.alphaValue = 0
+        window.orderBack(nil)
+        defer { window.orderOut(nil); window.contentView = nil }
         func findScroll(in node: NSView) -> NSScrollView? {
             if let scroll = node as? NSScrollView { return scroll }
             for child in node.subviews {
@@ -214,7 +217,9 @@ extension HistoryPaneTests {
         for attempt in 0..<2 {
             if attempt > 0 { host.rootView = graph() }
             host.layoutSubtreeIfNeeded()
-            for _ in 0..<30 {
+            let deadline = ContinuousClock.now + .seconds(4)
+            while ContinuousClock.now < deadline {
+                host.layoutSubtreeIfNeeded()
                 if let scroll = findScroll(in: host), scroll.documentVisibleRect.contains(NSPoint(x: 10, y: 3417)) { break }
                 try await Task.sleep(for: .milliseconds(20))
             }

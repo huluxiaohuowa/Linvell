@@ -2288,16 +2288,20 @@ private struct HistoryCommitRowHoverWrapper<Content: View>: View {
 
 struct HistoryGraphScrollView<Content: View>: View {
     let jump: HistoryJump?
+    @State private var hasLayout = false
     @ViewBuilder let content: () -> Content
 
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView { content() }
-                .task(id: jump?.id) {
-                    guard let jump else { return }
-                    // Wait for the new tab and the LazyVStack's row IDs to be installed.
-                    await Task.yield()
-                    guard !Task.isCancelled else { return }
+                // A yield alone can run before a newly mounted lazy graph has row IDs.
+                .onScrollGeometryChange(for: Bool.self) { geometry in
+                    geometry.containerSize.height > 0 && geometry.contentSize.height > 0
+                } action: { _, ready in
+                    hasLayout = ready
+                }
+                .task(id: hasLayout ? jump?.id : nil) {
+                    guard hasLayout, let jump, !Task.isCancelled else { return }
                     proxy.scrollTo(jump.hash, anchor: .center)
                 }
         }
