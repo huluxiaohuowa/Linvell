@@ -5,6 +5,10 @@ import LinvellCore
 import LinvellPluginKit
 
 /// Host-specific executable paths never enter preference synchronization.
+struct MissingLanguageServer: LocalizedError {
+    let names:[String]
+    var errorDescription:String? { L.text("Language server not found")+" · "+names.joined(separator:", ") }
+}
 enum LanguageTools {
     static let changed = Notification.Name("Linvell.LanguageToolsChanged")
     private struct Record { let snapshot: ProjectLanguageSettings; let profiles: [String:LanguageToolchain]; let associations: [String:String] }
@@ -116,6 +120,9 @@ enum LanguageTools {
         return value
     }
     static func launch(_ profile: LanguageToolchain,language: CodeLanguage,root: String,remote: SSHRemote?) throws -> LanguageSession {
+        if profile.enabled && (profile.server.isEmpty || (remote == nil && !FileManager.default.isExecutableFile(atPath:profile.server))) {
+            throw MissingLanguageServer(names:language.servers)
+        }
         guard profile.enabled,!profile.server.isEmpty else { throw LanguageServiceError.message("Choose an installed language server in Language Tools.") }
         let id = SHA256.hash(data:Data(((remote?.host ?? "local")+root+language.id).utf8)).map { String(format:"%02x",$0) }.joined().prefix(16)
         var arguments = profile.arguments

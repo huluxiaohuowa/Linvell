@@ -1,4 +1,5 @@
 import Foundation
+import LinvellCore
 
 struct ParsedPorcelainStatus: Equatable, Sendable {
     var branch: String = "HEAD"
@@ -607,6 +608,19 @@ enum GitService {
         }
     }
 
+    private static func backupDiscard(_ root:String,_ relative:String) async throws {
+        try await Task.detached {
+            if let route = SSHGitRoute.route(root) {
+                let path = SSHGitRoute.path(URL(fileURLWithPath:root).appendingPathComponent(relative).path)
+                let reply = try route.remote.request("read",path:path)
+                guard let content = reply.content,let data = Data(base64Encoded:content) else { throw LinvellCore.GitError.invalidPath }
+                try LocalHistory.shared.record(data,path:path,host:route.remote.host,reason:"Git")
+            } else {
+                try LocalHistory.shared.beforeDiscard(root:URL(fileURLWithPath:root),relative:relative)
+            }
+        }.value
+    }
+
     static func discardFile(at path: String, file: GitFileChange) async throws {
         if file.isUntracked {
             let fullURL = URL(fileURLWithPath: path).appendingPathComponent(file.path)
@@ -618,6 +632,7 @@ enum GitService {
                 try FileManager.default.trashItem(at: fullURL, resultingItemURL: nil)
             }
         } else {
+            if file.workTreeKind != .deleted { try await backupDiscard(path,file.path) }
             try await GitRunner.shared.run(args: ["checkout", "--", file.path], in: path)
         }
     }
@@ -642,6 +657,7 @@ enum GitService {
 
     static func discardHunk(at path: String, filePath: String, oldPath: String?, hunk: DiffHunk) async throws {
         let patch = DiffParser.buildHunkPatch(filePath: filePath, oldPath: oldPath, hunk: hunk)
+        try await backupDiscard(path,filePath)
         try await GitRunner.shared.run(
             args: ["apply", "--reverse", "--unidiff-zero"],
             in: path,
@@ -675,6 +691,7 @@ enum GitService {
         guard let patch = DiffParser.buildLinesPatch(file: file, selectedLineIDs: selectedLineIDs, action: .discard) else {
             return
         }
+        try await backupDiscard(path,file.newPath)
         try await GitRunner.shared.run(
             args: ["apply", "--reverse", "--unidiff-zero"],
             in: path,

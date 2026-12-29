@@ -74,8 +74,14 @@ enum Theme {
     static var pluginTheme: (UUID,PluginTheme)? { didSet {
         pluginPalette = pluginTheme.map { entry in PluginContributions.colorKeys.map { UInt32(entry.1.colors[$0]!.dropFirst(),radix:16)! } }
     } }
-    static var isDark: Bool { pluginTheme?.1.isDark ?? profile.isDark }
-    static var palette: [UInt32] { pluginPalette ?? profile.colors }
+    static var preview:Profile?
+    static var imported:[UInt32]? = loadPalette()
+    static func loadPalette() -> [UInt32]? {
+        guard UserDefaults.standard.bool(forKey:"useCodePalette"),let colors = UserDefaults.standard.array(forKey:"codePalette") as? [Int],colors.count == 8,colors.allSatisfy({ (0...0xffffff).contains($0) }) else { return nil }
+        return colors.map { UInt32($0) }
+    }
+    static var isDark: Bool { preview?.isDark ?? pluginTheme?.1.isDark ?? (imported != nil ? UserDefaults.standard.bool(forKey:"codeDark") : profile.isDark) }
+    static var palette: [UInt32] { preview?.colors ?? pluginPalette ?? imported ?? profile.colors }
     static var profile: Profile {
         get {
             let selected = Profile(rawValue:UserDefaults.standard.string(forKey:"theme") ?? "") ?? .dark
@@ -83,7 +89,7 @@ enum Theme {
             let dark = NSApp?.effectiveAppearance.bestMatch(from:[.aqua,.darkAqua]) == .darkAqua
             return selected.matching(dark:dark)
         }
-        set { pluginTheme = nil; UserDefaults.standard.set(newValue.rawValue,forKey:"theme") }
+        set { preview = nil; imported = nil; UserDefaults.standard.set(false,forKey:"useCodePalette"); pluginTheme = nil; UserDefaults.standard.set(newValue.rawValue,forKey:"theme") }
     }
     static func selectProfile(_ value: Profile,store: PluginStore) {
         profile = value
@@ -148,7 +154,7 @@ enum Theme {
         }
     }
     static func syntaxColor(_ kind: SourceTokenKind) -> NSColor {
-        color(syntaxHex(kind,palette:palette,profile:pluginTheme == nil ? profile : nil))
+        color(syntaxHex(kind,palette:palette,profile:preview ?? (pluginTheme == nil && imported == nil ? profile : nil)))
     }
     static let defaultFontSize: CGFloat = 14
     static var terminalFont: NSFont {

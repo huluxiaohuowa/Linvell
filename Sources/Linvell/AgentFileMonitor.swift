@@ -30,7 +30,7 @@ final class AgentFileMonitor {
     func stop() { stopped = true; generation = UUID(); timer?.invalidate(); timer = nil }
     func poll() {
         guard !busy,!stopped,let workspace else { return }
-        let pollRemote = Date().timeIntervalSince(lastRemotePoll) >= 2
+        let pollRemote = workspace.agentWorkspace != nil && Date().timeIntervalSince(lastRemotePoll) >= 2
         if pollRemote { lastRemotePoll = Date() }
         let targets = workspace.documents.compactMap { document -> Target? in
             guard document.previewURL == nil,let url = document.buffer.url,document.remote == nil || pollRemote else { return nil }
@@ -118,6 +118,7 @@ extension WorkspaceController {
             if document.externalChange { document.externalChange = false; if current === document { updateStatus() } }; return
         }
         guard document.buffer.revision == revision else { agentFileMonitor?.retry(document.buffer.id); return }
+        document.rememberSavedVersion("External")
         guard !document.buffer.isModified,!panes.contains(where:{ $0.document === document && $0.textView.hasMarkedText() }) else { markExternalChange(document); return }
         let visible = panes.filter { $0.document === document }
         let positions = visible.map { ($0,$0.textView.editingSelections,$0.scrollAnchor) }

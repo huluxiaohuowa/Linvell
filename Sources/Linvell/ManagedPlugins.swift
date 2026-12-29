@@ -9,7 +9,7 @@ extension WorkspaceController {
     @objc func managedPluginsChanged(_ notification: Notification) { syncManagedPlugins(reloadID:notification.object as? String) }
     @objc func pauseManagedPlugin(_ notification: Notification) { if let id = notification.object as? String { stopPlugin(id) } }
     func syncManagedPlugins(reloadID: String? = nil) {
-        guard managedPluginAutoload,window?.isVisible == true else { return }
+        guard trusted,managedPluginAutoload,window?.isVisible == true else { return }
         if remoteConnection != nil && !remoteDirectory.hasPrefix("/") { return }
         let request = UUID(),store = installedPluginStore;managedPluginLoad = request
         DispatchQueue.global(qos:.userInitiated).async { [weak self] in
@@ -21,7 +21,7 @@ extension WorkspaceController {
                 return (registry,packages,errors)
             }
             DispatchQueue.main.async {
-                guard let self,self.managedPluginLoad == request else { return }
+                guard let self,self.trusted,self.managedPluginLoad == request else { return }
                 do {
                     let (registry,packages,errors) = try result.get(),enabled = Set(registry.installed.filter(\.enabled).map(\.id))
                     for id in self.managedPluginIDs where !enabled.contains(id) || reloadID == id { self.stopPlugin(id) }

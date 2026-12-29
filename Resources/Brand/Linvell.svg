@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 256 256">
+  <title>Linvell</title>
+  <defs>
+    <linearGradient id="ink" gradientUnits="userSpaceOnUse" x1="91" y1="53" x2="164" y2="213">
+      <stop stop-color="#00d99a"/>
+      <stop offset=".3" stop-color="#00c1d1"/>
+      <stop offset=".55" stop-color="#1497ff"/>
+      <stop offset=".8" stop-color="#4a63ff"/>
+      <stop offset="1" stop-color="#9046f8"/>
+    </linearGradient>
+    <linearGradient id="porcelain" x2="0" y2="1">
+      <stop stop-color="#fff"/><stop offset=".65" stop-color="#f8faff"/><stop offset="1" stop-color="#f1f4fc"/>
+    </linearGradient>
+    <filter id="inset" x="-20%" y="-20%" width="140%" height="140%" color-interpolation-filters="sRGB">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="5" result="blur"/>
+      <feOffset in="blur" dy="-3" result="shift"/>
+      <feComposite in="SourceAlpha" in2="shift" operator="out" result="edge"/>
+      <feFlood flood-color="#7485a7" flood-opacity=".34"/>
+      <feComposite in2="edge" operator="in"/>
+      <feComposite in2="SourceGraphic" operator="over"/>
+    </filter>
+  </defs>
+  <path fill="url(#porcelain)" filter="url(#inset)" stroke="#ffffff" stroke-width="1.6" d="M90 18H166C217 18 238 39 238 90V166C238 217 217 238 166 238H90C39 238 18 217 18 166V90C18 39 39 18 90 18Z"/>
+  <g fill="url(#ink)">
+    <path d="M124 63C99 63 85 77 85 94C85 103 81 107 73 110Q65 114 73 118C80 121 83 124 83 127C83 133 57 140 57 166C57 198 84 214 118 214H143Q146 214 148 211L157 197Q160 192 154 192H119C97 192 81 183 81 166C81 148 108 144 108 127C108 121 104 117 98 114C106 109 108 103 108 95C108 87 112 84 117 82Q119 81 120 79L127 68Q130 63 124 63Z"/>
+    <path d="M145 65C162 68 171 80 171 94C171 103 175 107 183 110Q191 114 183 118C176 121 173 124 173 127C173 133 199 140 199 166C199 188 184 204 162 211Q156 213 159 208L169 192C174 184 175 176 175 166C175 148 148 144 148 127C148 121 152 117 158 114C150 109 148 103 148 95C148 87 143 83 135 82Q130 81 133 77L140 67Q142 64 145 65Z"/>
+    <path d="M123 52C128 39 139 40 154 35Q161 33 158 40C153 51 143 56 127 56Q122 56 123 52Z"/>
+    <circle cx="112" cy="161" r="5.5"/><circle cx="144" cy="161" r="5.5"/>
+    <path d="M122 166Q128 173 134 166" fill="none" stroke="#2887ff" stroke-width="4" stroke-linecap="round"/>
+  </g>
+</svg>

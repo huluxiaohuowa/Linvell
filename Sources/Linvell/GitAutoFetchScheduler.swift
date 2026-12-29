@@ -65,7 +65,7 @@ final class GitAutoFetchScheduler {
         for location in locations where !archived.contains(location.repositoryID) {
             let key = Self.key(location)
             let enabled = defaults.object(forKey:key) as? Bool ?? defaults.bool(forKey:"git.defaultAutoFetch")
-            guard enabled,!running.contains(key) else { continue }
+            guard WorkspaceTrust.allowed(location,defaults:defaults),enabled,!running.contains(key) else { continue }
             let minutes = defaults.object(forKey:key+".minutes") as? Int ?? defaults.object(forKey:"git.defaultFetchMinutes") as? Int ?? 5
             let last = max(attempts[key] ?? now,defaults.object(forKey:key+".lastSuccess") as? Date ?? .distantPast)
             if attempts[key] == nil { attempts[key] = now }

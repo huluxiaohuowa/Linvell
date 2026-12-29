@@ -278,6 +278,8 @@ final class AgentWorkspace: NSView, NSTableViewDataSource, NSTableViewDelegate, 
             }
         }
     }
+    func focusSession(_ id:String) { search.stringValue = ""; filterSessions(select:id) }
+    func findSessions(_ value:String) { search.stringValue = value; filterSessions() }
     private func filterSessions(select id: String? = nil) {
         guard !rebuildingRows else { return }; rebuildingRows = true; defer { rebuildingRows = false }
         let selectedID = id ?? (filtered.indices.contains(table.selectedRow) ? filtered[table.selectedRow].id : nil)
@@ -361,6 +363,10 @@ final class AgentWorkspace: NSView, NSTableViewDataSource, NSTableViewDelegate, 
     }
     func start(session: AgentSession?) { start(session:session,synchronized:false) }
     private func start(session: AgentSession?,synchronized: Bool) {
+        let folder:WorkspaceSession = remote.map { .ssh(host:$0.host,path:project) } ?? .local(path:project)
+        if UserDefaults.standard.object(forKey:WorkspaceTrust.key(folder)) != nil && !WorkspaceTrust.allowed(folder) {
+            status.stringValue = L.text("Restricted Mode"); return
+        }
         guard !isolatesProject || session == nil || session?.cwd == project else {
             status.stringValue = L.text("Open the session's own task workspace to resume it."); return
         }

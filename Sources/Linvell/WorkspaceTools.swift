@@ -75,6 +75,7 @@ final class QuickPicker: NSWindowController, NSTableViewDataSource, NSTableViewD
     let table = ResponsiveTableView()
     private(set) var options: [PickerOption]
     private let compact: Bool
+    var modes: ((String,@escaping ([PickerOption]) -> Void) -> Void)?
     var goToCurrentLine: ((Int) -> Void)?
     private var supportsLineTarget: Bool { goToCurrentLine != nil || options.contains { $0.openAtLine != nil } }
     static func fileQuery(_ query: String) -> (name: String,line: Int?) {
@@ -215,22 +216,25 @@ final class QuickPicker: NSWindowController, NSTableViewDataSource, NSTableViewD
     }
     func controlTextDidChange(_ notification: Notification) {
         let raw = input.stringValue
-        let parsed = supportsLineTarget ? Self.fileQuery(raw) : (name:raw,line:nil)
+        queryWork?.cancel(); queryGeneration = UUID()
+        let custom = modes != nil && raw.first.map { ">@#?~!%^".contains($0) } == true
+        let parsed = supportsLineTarget && !custom ? Self.fileQuery(raw) : (name:raw,line:nil)
         let query = parsed.name
         if parsed.line != nil,query.isEmpty,goToCurrentLine != nil {
             results = []; table.reloadData(); return
         }
-        queryWork?.cancel(); queryGeneration = UUID()
-        if let onQuery {
+        if let onQuery = custom ? modes : onQuery {
+            results = []; table.reloadData()
             let generation = queryGeneration
             let work = DispatchWorkItem { [weak self] in
+                guard self?.queryGeneration == generation else { return }
                 onQuery(query) { [weak self] options in
                     guard let self,self.queryGeneration == generation,self.window?.sheetParent != nil else { return }
                     self.results = Array(options.prefix(500)); self.table.reloadData()
                     if !self.results.isEmpty { self.table.selectRowIndexes(IndexSet(integer:0),byExtendingSelection:false) }
                 }
             }
-            queryWork = work; DispatchQueue.main.asyncAfter(deadline:.now()+0.2,execute:work); return
+            queryWork = work; DispatchQueue.main.asyncAfter(deadline:.now()+(custom && !query.hasPrefix("#") && !query.hasPrefix("%") ? 0 : 0.2),execute:work); return
         }
         if compact, !query.trimmingCharacters(in:.whitespaces).isEmpty {
             let needle = query.trimmingCharacters(in:.whitespaces).lowercased()
@@ -417,7 +421,26 @@ final class ToolSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate, NSS
         let overrides = unsavedTexts?() ?? [:]
         caption.stringValue = L.text("Searching…")
         let work = DispatchWorkItem { [weak self] in
-            let outcome = Result { () throws -> ([Match],Bool) in
+            let outcome = Self.lookup(needle,project:project,exact:exact,remote:remote,overrides:overrides)
+            DispatchQueue.main.async {
+                guard let self,self.generation == request else { return }
+                switch outcome {
+                case .success(let (matches,truncated)):
+                    self.results = matches
+                    self.caption.stringValue = L.format("%@ matches",String(matches.count))+(truncated ? " · "+L.text("limit reached") : "")
+                case .failure(let error):
+                    self.results = []
+                    self.caption.stringValue = error.localizedDescription
+                }
+                self.rebuildRows()
+            }
+        }
+        searchWork = work
+        searchQueue.asyncAfter(deadline:.now()+0.2,execute:work)
+    }
+
+    static func lookup(_ needle:String,project:URL,exact:Bool,remote:(connection:SSHRemote,directory:String)?,overrides:[URL:String]) -> Result<([Match],Bool),Error> {
+        Result { () throws -> ([Match],Bool) in
                 var matches: [Match] = []
                 var truncated = false
                 if let remote {
@@ -450,23 +473,7 @@ final class ToolSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate, NSS
                 let combined = edited+matches
                 return (Array(combined.prefix(Self.limit)),truncated || combined.count > Self.limit)
             }
-            DispatchQueue.main.async {
-                guard let self,self.generation == request else { return }
-                switch outcome {
-                case .success(let (matches,truncated)):
-                    self.results = matches
-                    self.caption.stringValue = L.format("%@ matches",String(matches.count))+(truncated ? " · "+L.text("limit reached") : "")
-                case .failure(let error):
-                    self.results = []
-                    self.caption.stringValue = error.localizedDescription
-                }
-                self.rebuildRows()
-            }
-        }
-        searchWork = work
-        searchQueue.asyncAfter(deadline:.now()+0.2,execute:work)
     }
-
     static func matches(in source: String,url: URL,project: URL,query: String,exact: Bool,limit: Int) -> [Match] {
         guard !query.isEmpty,limit > 0 else { return [] }
         let normalized = source.replacingOccurrences(of:"\r\n",with:"\n").replacingOccurrences(of:"\r",with:"\n")

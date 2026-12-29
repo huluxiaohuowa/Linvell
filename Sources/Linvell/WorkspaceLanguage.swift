@@ -47,6 +47,10 @@ extension WorkspaceController {
         if let remote,remoteConnection?.host == remote.host,remoteDirectory.hasPrefix("/"),path.hasPrefix(remoteDirectory+"/") { directory = remoteDirectory }
         else if remote == nil,let project = root?.url.path,path.hasPrefix(project+"/") { directory = project }
         else { directory = URL(fileURLWithPath:path).deletingLastPathComponent().path }
+        if !forClosing && WorkspaceTrust.enforced && locationForTools != nil {
+            let location:WorkspaceSession = remote.map { .ssh(host:$0.host,path:directory) } ?? .local(path:directory)
+            guard WorkspaceTrust.allowed(location) else { return nil }
+        }
         guard let language = pluginLanguage(path:path,remote:remote,root:directory) ?? LanguageTools.language(path:path,remote:remote,root:directory) else { return nil }
         return EditorCodeSnapshot(id:document.buffer.id,uri:URL(fileURLWithPath:path).absoluteString,path:path,text:forClosing ? "" : document.buffer.text,version:document.buffer.revision,language:language,root:directory,remote:remote)
     }
@@ -70,6 +74,8 @@ extension WorkspaceController {
         pane.textView.completionKey = { [weak self] event in
             guard let panel = self?.completionPanel,panel.isVisible else { return false }; return panel.handle(event)
         }
+        if !trusted { languageStatus.stringValue = L.text("Restricted Mode"); return }
+        languageStatus.stringValue = ""; languageStatus.toolTip = nil
         if codeSnapshot(pane.document) == nil,let path = pane.document.remote?.path ?? pane.document.fileURL?.path,pane.document.storage.length <= 2*1024*1024 {
             let remote = pane.document.remote?.connection
             let root = remote == nil ? (self.root?.url.path ?? URL(fileURLWithPath:path).deletingLastPathComponent().path) : remoteDirectory
@@ -171,8 +177,9 @@ extension WorkspaceController {
             catch {
                 DispatchQueue.main.async { [weak self] in
                     guard !ticket.cancelled,self?.current?.buffer.id == snapshot.id else { return }
-                    self?.languageStatus.stringValue = snapshot.language.title+" · "+L.text("Service unavailable")
-                    self?.languageStatus.toolTip = L.existing(error.localizedDescription)
+                    let hint = error is MissingLanguageServer ? "Server missing · Setup…" : "Service unavailable · Setup…"
+                    self?.languageStatus.stringValue = snapshot.language.title+" · "+L.text(hint)
+                    self?.languageStatus.toolTip = L.existing(error.localizedDescription)+"\n"+L.text("Click to configure or install a language server.")
                 }
             }
         }
@@ -239,6 +246,9 @@ extension WorkspaceController {
             }
         }
         services.queue.async { ticket.run() }
+    }
+    @objc func languageHelp(_ sender:NSClickGestureRecognizer) {
+        if trusted { showLanguageTools() } else { workspaceTrust() }
     }
     @objc func showLanguageTools() {
         showProjectSettings()

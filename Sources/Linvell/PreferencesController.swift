@@ -102,6 +102,10 @@ final class PreferencesController: NSWindowController {
             rows.append(settingRow("Language",language))
             rows.append(text("Language changes apply immediately. You can also choose its language in macOS System Settings → General → Language & Region → Applications."))
             rows.append(section("COLOR THEME"))
+            rows.append(NSButton(title:L.text("Import from VS Code…"),target:workspaceOwner,action:#selector(WorkspaceController.importCode)))
+            if let name = UserDefaults.standard.string(forKey:"codeTitle") {
+                rows.append(NSButton(title:(Theme.imported == nil ? "" : "✓ ")+name,target:self,action:#selector(selectImported)))
+            }
             rows.append(check("Follow macOS light and dark appearance",key:"followSystemTheme"))
             if let selected = Theme.pluginTheme?.1 { rows.append(text(L.text("Plugin Theme")+": "+selected.title)) }
             let profiles = Theme.Profile.allCases
@@ -229,6 +233,13 @@ final class PreferencesController: NSWindowController {
     @objc private func openPluginSettings(_ sender: NSButton) {
         if let id = sender.identifier?.rawValue,let session = workspaceOwner?.pluginSessions[id] { workspaceOwner?.openPluginSettings(session) }
     }
+    @objc private func selectImported() {
+        Theme.preview = nil; Theme.pluginTheme = nil
+        UserDefaults.standard.set(true,forKey:"useCodePalette")
+        Theme.imported = Theme.loadPalette()
+        try? workspaceOwner?.installedPluginStore.selectTheme(plugin:nil,id:nil)
+        PreferencesSync.shared.changed()
+    }
     @objc private func themeSelected(_ sender: NSButton) { Theme.selectProfile(Theme.Profile.allCases[sender.tag],store:workspaceOwner?.installedPluginStore ?? .shared) }
     @objc private func opacityChanged(_ sender: NSSlider) {
         let opacity = Int(sender.doubleValue.rounded())
@@ -280,6 +291,23 @@ final class PreferencesController: NSWindowController {
 private final class SettingsDocument: NSView { override var isFlipped: Bool { true } }
 
 final class ThemePreview: NSButton {
+    private var tracking:NSTrackingArea?
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking { removeTrackingArea(tracking) }
+        let area = NSTrackingArea(rect:.zero,options:[.mouseEnteredAndExited,.activeInKeyWindow,.inVisibleRect],owner:self,userInfo:nil)
+        addTrackingArea(area); tracking = area
+    }
+    override func mouseEntered(with event:NSEvent) { setPreview(profile) }
+    override func mouseExited(with event:NSEvent) { if Theme.preview == profile { setPreview(nil) } }
+    override func viewWillMove(toWindow newWindow:NSWindow?) {
+        if newWindow == nil && Theme.preview == profile { setPreview(nil) }
+        super.viewWillMove(toWindow:newWindow)
+    }
+    private func setPreview(_ value:Theme.Profile?) {
+        Theme.preview = value
+        (target as? PreferencesController)?.workspaceOwner?.applyTheme()
+    }
     let profile: Theme.Profile
     init(profile: Theme.Profile,target: AnyObject,action: Selector) {
         self.profile = profile; super.init(frame:.zero); self.target = target; self.action = action; isBordered = false
@@ -299,7 +327,7 @@ final class ThemePreview: NSButton {
             word.draw(at:NSPoint(x:x,y:r.maxY-33),withAttributes:attributes)
             x += word.size(withAttributes:attributes).width
         }
-        let selected = profile == Theme.profile && Theme.pluginTheme == nil
+        let selected = profile == Theme.profile && Theme.pluginTheme == nil && Theme.imported == nil
         let title = L.text(profile.rawValue) + (selected ? "   ✓" : "")
         (title as NSString).draw(at:NSPoint(x:14,y:10),withAttributes:[.font:NSFont.systemFont(ofSize:13,weight:.medium),.foregroundColor:Theme.color(palette[2])])
         (selected ? Theme.accent : Theme.secondary.withAlphaComponent(0.25)).setStroke()

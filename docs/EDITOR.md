@@ -61,3 +61,31 @@ Press ⌘F to search without case sensitivity (up to 50,000 matches), Return or 
 在「源代码管理」选择「并排视图」，或用「自动」在宽度足够时并排显示。上下箭头切换改动，左右箭头切换文件。勾选中间方框可批量暂存或取消暂存。双箭头在确认后用暂存区内容还原一处本地修改。请先保存编辑。冲突、重命名、文件模式变化和 CRLF 补丁不提供此操作。
 
 ⌘F 忽略大小写查找，最多列出 5 万项。回车和 Shift 回车切换匹配，Esc 关闭，⌥⌘F 打开原生替换。「视图 → 文档大纲」可在区段间跳转。「编辑 → 格式化文档」按扩展名调用本机工具，Python 优先用 Ruff，其次用 Black。远程文件或缺少对应工具时沿用语言服务。格式化可撤销。
+
+## Quick navigation and tabs
+
+Press ⌘P. Type a filename or file:line, : for a line, > for commands, @ for text-based symbols, # for project text, ^ for open tabs, ~ for SSH hosts, ! for Agent sessions, or % to find and copy a Git branch name. Type ? for help. Agent search uses the current provider’s loaded list and can open the Agents sidebar with your query.
+
+Right-click a tab to pin it or wrap tabs across up to three rows. Close Other Tabs keeps pinned documents. The chevron beside the tabs opens tab search.
+
+In Settings → Appearance, hover over a theme to preview it and click to apply. Import from VS Code accepts settings.json, keybindings.json and JSON themes with editor.background. Review changes before importing. Only supported editor settings, palette colors and unconditional single-key combinations with Command or Control are mapped. Conflicting shortcuts, extensions, scripts and commands are skipped.
+
+## History and workspace trust
+
+Open a file and choose View → Local History. Select a version to compare it with the editor, restore text as an undoable edit or save a copy. Auto-save still applies. Snapshots cover saves, detected external edits to open documents and tracked Git discards. Untracked files go to Trash. The app keeps up to 30 snapshots or 64 MiB per path and host in ~/Library/Application Support/Linvell/History on this Mac, including SSH content. Individual snapshots are limited to 32 MiB and remote reads use the SSH file limit.
+
+View → Workspace Trust controls project tasks, Agent launches, automatic plugin loading, language services and scheduled fetches by folder and host. Restricted mode does not isolate the terminal or stop already running processes. In a trusted project, click a missing-server message in the status bar to open Project Settings. Python and JavaScript/TypeScript support managed installation. Other languages use an installed SDK or a custom server.
+
+## 快速导航与标签页
+
+按 ⌘P 输入文件名或 文件名:行号。用 : 跳行、> 查命令、@ 查文本符号、# 搜项目全文、^ 查标签页、~ 查 SSH 主机、! 查智能体会话、% 查找并复制 Git 分支名。输入 ? 查看帮助。会话搜索使用当前智能体已加载的列表，也可带着关键词打开智能体侧栏。
+
+右键点击标签页可固定或开启换行，最多显示三行。「关闭其他标签页」会保留固定的文件。点击标签栏旁的下拉箭头可搜索已打开文件。
+
+在「设置 → 外观」悬停预览主题，点击应用。「从 VS Code 导入」支持 settings.json、keybindings.json 和含 editor.background 的 JSON 主题。确认前可查看待导入项目。仅映射支持的编辑器选项、主题配色及包含 Command 或 Control 的无条件单次组合键。冲突快捷键、扩展、脚本和可执行命令会跳过。
+
+## 历史与工作区信任
+
+打开文件，选择「视图 → 本地历史」。选中版本可与编辑器内容并排比较、另存副本，或还原为可撤销的编辑。自动保存仍然有效。快照涵盖保存前的版本、检测到的已打开文件外部修改，以及丢弃已跟踪 Git 修改前的内容。未跟踪文件移到废纸篓。每台主机的每个路径最多保留 30 份、合计 64 MiB，包含 SSH 文件内容，存放在本机 ~/Library/Application Support/Linvell/History。单份上限 32 MiB，远程读取另受 SSH 文件大小限制。
+
+「视图 → 工作区信任」按文件夹和主机管理项目任务、智能体启动、插件自动加载、语言服务及定时抓取。受限模式不隔离终端，也不会终止已运行的进程。信任项目后，点击状态栏的服务缺失提示可打开项目设置。Python 和 JavaScript/TypeScript 支持托管安装，其他语言可指定已安装的 SDK 或自定义服务。

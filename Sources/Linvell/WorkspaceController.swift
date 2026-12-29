@@ -106,6 +106,19 @@ final class WorkspaceController: NSWindowController, NSWindowDelegate, NSOutline
     let workspaceArea = NSView()
     let center = Surface(Theme.canvas)
     let tabs = NSStackView()
+    var pinnedTabs = Set<UUID>()
+    var wrapping = UserDefaults.standard.bool(forKey:"wrapEditorTabs")
+    var stripHeight:NSLayoutConstraint?
+    var tabLines = 1
+    var orderedRows:[NSStackView] { documents.compactMap { tabRows[$0.buffer.id] } }
+    func sizeStrip(_ count:Int) {
+        tabLines = count
+        stripHeight?.constant = CGFloat(count*30)
+        if focusState == nil {
+            headerHeight?.constant = CGFloat(count*30+8)
+            areaHeight?.constant = -CGFloat(count*30+32)
+        }
+    }
     let tabScroll = TabScrollView()
     let editorHost = NSView()
     private var editorCard: NSView?
@@ -126,8 +139,8 @@ final class WorkspaceController: NSWindowController, NSWindowDelegate, NSOutline
         let focus = focusState != nil
         workspaceHeader.subviews.first?.isHidden = focus
         footerView?.subviews.forEach { $0.isHidden = focus }
-        headerHeight?.constant = focus ? 0 : 38; footerHeight?.constant = focus ? 0 : 24
-        areaHeight?.constant = focus ? 0 : -62; body.adjustSubviews()
+        headerHeight?.constant = focus ? 0 : CGFloat(tabLines*30+8); footerHeight?.constant = focus ? 0 : 24
+        areaHeight?.constant = focus ? 0 : -CGFloat(tabLines*30+32); body.adjustSubviews()
     }
     let workspaceBackdrop = NSVisualEffectView()
     private let workspaceOpacityFill = NSView()
@@ -161,6 +174,7 @@ final class WorkspaceController: NSWindowController, NSWindowDelegate, NSOutline
     }
     var ignoredFiles: Set<String> = []
     private var fileMatches: [FileNode] = []
+    var pendingPrefix = ""
     var picker: QuickPicker?
     var sidebarKind = "files"
     var activityButtons: [NSButton] = []
@@ -262,7 +276,7 @@ final class WorkspaceController: NSWindowController, NSWindowDelegate, NSOutline
         projectTitle.setContentCompressionResistancePriority(.defaultLow,for:.horizontal)
         let heading = Theme.stack([
             projectTitle,WorkspaceGlass.icon("slider.horizontal.3",help:"Project Settings",target:self,action:#selector(showProjectSettings)),
-            tabScroll,previewButton,searchPill,
+            tabScroll,WorkspaceGlass.icon("chevron.down",help:"Search Open Tabs",target:self,action:#selector(searchTabs)),previewButton,searchPill,
             WorkspaceGlass.icon("sidebar.left",help:"Toggle Sidebar",target:self,action:#selector(toggleSidebar)),
             WorkspaceGlass.icon("folder.badge.plus",help:"Open Folder…",target:self,action:#selector(openFolder)),
             WorkspaceGlass.icon("rectangle.split.2x1",help:"Split Editor",target:self,action:#selector(toggleSplit)),
@@ -291,6 +305,7 @@ final class WorkspaceController: NSWindowController, NSWindowDelegate, NSOutline
         area.widthAnchor.constraint(equalTo:shell.widthAnchor).isActive = true
         areaHeight = area.heightAnchor.constraint(equalTo:shell.heightAnchor,constant:-62); areaHeight?.isActive = true
         breadcrumb.setContentCompressionResistancePriority(.defaultLow,for:.horizontal)
+        languageStatus.addGestureRecognizer(NSClickGestureRecognizer(target:self,action:#selector(languageHelp(_:))))
         let footer = Theme.stack([modeLabel,languageStatus,breadcrumb,NSView(),pluginStatusBar,status]); footer.edgeInsets = NSEdgeInsets(top:0,left:16,bottom:0,right:20)
         footerView = footer; footerHeight = footer.heightAnchor.constraint(equalToConstant:24); footerHeight?.isActive = true; shell.addArrangedSubview(footer)
         footer.widthAnchor.constraint(equalTo:shell.widthAnchor).isActive = true
@@ -435,7 +450,11 @@ final class WorkspaceController: NSWindowController, NSWindowDelegate, NSOutline
         showTextSymbols()
     }
     private func showTextSymbols() {
-        guard let current else { return }
+        picker = QuickPicker(title:L.text("Document symbols (text-based)"),options:textSymbols(),owner:window!)
+    }
+    func textSymbols() -> [PickerOption] {
+        guard let current else { return [] }
+        guard current.storage.length <= 2*1024*1024 else { return [] }
         let lines = current.buffer.text.components(separatedBy:"\n")
         let expression = try? NSRegularExpression(pattern:#"^\s*(?:(?:public|private|fileprivate|internal|open|final|static|export|async)\s+)*(?:struct|class|enum|protocol|func|function|def|interface|type)\s+([^\s({:]+)"#)
         let options = lines.enumerated().compactMap { index,line -> PickerOption? in
@@ -443,7 +462,7 @@ final class WorkspaceController: NSWindowController, NSWindowDelegate, NSOutline
             let name = (line as NSString).substring(with:match.range(at:1))
             return PickerOption(title:name,detail:"Line \(index+1) · text-based symbol",invoke:{ [weak self] in self?.goToLine(index+1) })
         }
-        picker = QuickPicker(title:L.text("Document symbols (text-based)"),options:options,owner:window!)
+        return options
     }
     @objc func showSettings() {
         if preferences == nil { preferences = PreferencesController(owner:self) }
@@ -574,6 +593,7 @@ final class WorkspaceController: NSWindowController, NSWindowDelegate, NSOutline
         }
     }
     @objc func runWorkspace() {
+        guard trusted else { workspaceTrust(); return }
         if sidebarKind == "git" { showSidebar("files") }
         let directory = remoteConnection == nil ? (root?.url.path ?? current?.fileURL?.deletingLastPathComponent().path) : remoteDirectory
         guard let directory else { openFolder(); return }
@@ -614,7 +634,7 @@ final class WorkspaceController: NSWindowController, NSWindowDelegate, NSOutline
         tabs.edgeInsets = NSEdgeInsets(top:0,left:6,bottom:0,right:6)
         tabScroll.owner = self
         tabScroll.documentView = tabs; tabScroll.hasHorizontalScroller = true; tabScroll.autohidesScrollers = true
-        tabScroll.drawsBackground = false; tabScroll.heightAnchor.constraint(equalToConstant:30).isActive = true
+        tabScroll.drawsBackground = false; stripHeight = tabScroll.heightAnchor.constraint(equalToConstant:30); stripHeight?.isActive = true
         tabScroll.setContentHuggingPriority(.defaultLow,for:.horizontal)
         tabScroll.setContentCompressionResistancePriority(.defaultLow,for:.horizontal)
         tabs.translatesAutoresizingMaskIntoConstraints = false
@@ -686,7 +706,7 @@ final class WorkspaceController: NSWindowController, NSWindowDelegate, NSOutline
         if pluginWorkspace?.identityKey != PluginWorkspace(root:url.path).identityKey { stopPlugins(); resetLanguageServices() }
         search.stringValue = ""; fileMatches = []; fileIndex = []; quickFileIndex = []; ignoredFiles = []
         let project = FileNode(url.resolvingSymlinksInPath())
-        root = project; updateIgnoredFiles(for:project); syncManagedPlugins(); projectTitle.stringValue = url.lastPathComponent
+        root = project; reviewTrustIfNeeded(); if trusted { updateIgnoredFiles(for:project) }; syncManagedPlugins(); projectTitle.stringValue = url.lastPathComponent
         if let task = AgentTaskStore().task(at:root!.url.path) { projectTitle.stringValue = task.title }
         outline.reloadData(); UserDefaults.standard.set(url.path,forKey:"lastProject")
         WorkspaceSession.save(.local(path:project.url.path))
@@ -731,6 +751,9 @@ final class WorkspaceController: NSWindowController, NSWindowDelegate, NSOutline
         preserveEditorPosition()
         if !documents.contains(where: { $0 === document }) { documents.append(document) }
         current = document
+        if WorkspaceTrust.enforced,document.remote == nil,document.fileURL != nil,agentFileMonitor == nil {
+            agentFileMonitor = AgentFileMonitor(workspace:self)
+        }
         if let location = quickFileLocation(document) {
             recentQuickFiles.removeAll { $0 == location }
             recentQuickFiles.insert(location,at:0)
@@ -790,6 +813,7 @@ final class WorkspaceController: NSWindowController, NSWindowDelegate, NSOutline
     func renderTabs() {
         synchronizePluginDocuments()
         let ids = Set(documents.map { $0.buffer.id })
+        pinnedTabs.formIntersection(ids)
         for id in Array(tabRows.keys) where !ids.contains(id) {
             tabRows.removeValue(forKey:id)?.removeFromSuperview(); tabIconURLs.removeValue(forKey:id)
         }
@@ -817,9 +841,6 @@ final class WorkspaceController: NSWindowController, NSWindowDelegate, NSOutline
                 icon.removeFromSuperview(); row.insertArrangedSubview(FileIcon.view(for:doc.fileURL),at:0)
                 tabIconURLs[id] = doc.fileURL
             }
-            if index >= tabs.arrangedSubviews.count || tabs.arrangedSubviews[index] !== row {
-                row.removeFromSuperview(); tabs.insertArrangedSubview(row,at:index)
-            }
             if let icon = row.arrangedSubviews.first as? NSImageView { icon.contentTintColor = icon.image?.isTemplate == true ? Theme.secondary : nil }
             let selected = doc === current
             let button = row.arrangedSubviews[1] as! NSButton,close = row.arrangedSubviews[2] as! TabCloseButton
@@ -829,18 +850,20 @@ final class WorkspaceController: NSWindowController, NSWindowDelegate, NSOutline
             close.toolTip = L.format("Close %@",doc.displayName); close.setAccessibilityLabel(close.toolTip)
             row.layer?.backgroundColor = selected ? Theme.foreground.withAlphaComponent(0.11).cgColor : NSColor.clear.cgColor
         }
-        tabs.setAccessibilityChildren(tabs.arrangedSubviews)
         updateTabTitles()
+        layoutTabs()
+        tabs.setAccessibilityChildren(orderedRows)
         if let current,let row = tabRows[current.buffer.id] {
             tabs.layoutSubtreeIfNeeded()
-            tabs.scrollToVisible(row.frame)
+            row.scrollToVisible(row.bounds)
         }
     }
     func updateTabTitles() {
-        for (i,row) in tabs.arrangedSubviews.enumerated() {
-            guard i < documents.count,let b = (row as? NSStackView)?.arrangedSubviews.compactMap({ $0 as? NSButton }).first else { continue }
-            if b.title != documents[i].displayName { b.title = documents[i].displayName }
-            ((row as? NSStackView)?.arrangedSubviews.last as? TabCloseButton)?.modified = documents[i].buffer.isModified
+        for (i,row) in orderedRows.enumerated() {
+            guard i < documents.count,let b = row.arrangedSubviews.compactMap({ $0 as? NSButton }).first else { continue }
+            let title = (pinnedTabs.contains(documents[i].buffer.id) ? "◆ " : "") + documents[i].displayName
+            if b.title != title { b.title = title }
+            (row.arrangedSubviews.last as? TabCloseButton)?.modified = documents[i].buffer.isModified
         }
         window?.isDocumentEdited = documents.contains { $0.buffer.isModified }
     }
@@ -871,7 +894,7 @@ final class WorkspaceController: NSWindowController, NSWindowDelegate, NSOutline
         if let remote = doc.remote,!asCopy {
             guard !isMutatingRemote(remote.path,host:remote.connection.host) else { return false }
             do {
-                let data = try doc.buffer.dataForSaving()
+                let data = try doc.buffer.dataForSaving(); doc.rememberSavedVersion("Save")
                 try RemoteProgress.perform("Saving remote file…") { try remote.save(data) }
                 try doc.buffer.save(); try recovery.remove(doc.buffer.id)
                 codeDocumentSaved(doc); renderTabs(); updateStatus(); return true
@@ -883,6 +906,7 @@ final class WorkspaceController: NSWindowController, NSWindowDelegate, NSOutline
             guard p.runModal() == .OK, let url = p.url else { return false }; destination = url
         }
         do {
+            if destination == nil { doc.rememberSavedVersion("Save") }
             try doc.buffer.save(to:destination); try recovery.remove(doc.buffer.id)
             if asCopy { doc.remote = nil }
             codeDocumentSaved(doc); renderTabs(); updateStatus(); return true
@@ -957,7 +981,7 @@ final class WorkspaceController: NSWindowController, NSWindowDelegate, NSOutline
         let active = current.flatMap(path)
         var retained = Array(paths.prefix(WorkspaceTabs.limit))
         if let active,!retained.contains(active),!retained.isEmpty { retained.removeLast(); retained.append(active) }
-        WorkspaceTabs(workspace:workspace,paths:retained,active:active).save()
+        WorkspaceTabs(workspace:workspace,paths:retained,active:active,pinned:documents.filter { pinnedTabs.contains($0.buffer.id) }.compactMap(path)).save()
     }
 
     func restoreTabs(_ snapshot: WorkspaceTabs) {
@@ -986,6 +1010,8 @@ final class WorkspaceController: NSWindowController, NSWindowDelegate, NSOutline
                 let opened = Set(self.documents.compactMap { $0.remote?.path ?? $0.fileURL?.path })
                 let additions = restored.filter { !opened.contains($0.0) }
                 self.documents.append(contentsOf:additions.map(\.1))
+                for (path,doc) in additions where snapshot.pinned?.contains(path) == true { self.pinnedTabs.insert(doc.buffer.id) }
+                self.sortPinned()
                 let preferred = self.documents.first { document in
                     guard let active = snapshot.active else { return false }
                     if let connection { return document.remote?.connection.host == connection.host && document.remote?.path == active }
@@ -1111,8 +1137,8 @@ final class WorkspaceController: NSWindowController, NSWindowDelegate, NSOutline
         selectedGitTools?.refreshTheme()
         allAgentWorkspaces.forEach { $0.refreshTheme() }; runWorkspaceView?.refreshTheme(); remoteBrowser?.table.reloadData()
         panes.forEach { $0.updateTheme() }; outline.reloadData(); renderTabs()
-        for (index,row) in tabs.arrangedSubviews.enumerated() where documents.indices.contains(index) {
-            if let icon = (row as? NSStackView)?.arrangedSubviews.first as? NSImageView { icon.image = FileIcon.image(for:documents[index].fileURL); icon.contentTintColor = icon.image?.isTemplate == true ? Theme.secondary : nil }
+        for (index,row) in orderedRows.enumerated() where documents.indices.contains(index) {
+            if let icon = row.arrangedSubviews.first as? NSImageView { icon.image = FileIcon.image(for:documents[index].fileURL); icon.contentTintColor = icon.image?.isTemplate == true ? Theme.secondary : nil }
         }
         pluginDataViews.values.forEach { $0.refreshAppearance() }; pluginWindows.values.forEach { $0.refreshAppearance() }; renderPluginStatus()
         allTerminals.forEach(configureTerminal)
@@ -1299,7 +1325,7 @@ final class WorkspaceController: NSWindowController, NSWindowDelegate, NSOutline
         let end = row+1 < current.lines.starts.count ? current.lines.starts[row+1] : current.storage.length
         v.setSelections([NSRange(location:start,length:end-start)])
     }
-    private func searchOverrides(root: String,host: String?) -> [URL:String] {
+    func searchOverrides(root: String,host: String?) -> [URL:String] {
         var overrides: [URL:String] = [:]
         for doc in documents where doc.buffer.isModified && doc.remote?.connection.host == host {
             guard let path = doc.remote?.path ?? doc.fileURL?.path,ExplorerActions.relative(path,under:root) != nil else { continue }
@@ -1308,7 +1334,7 @@ final class WorkspaceController: NSWindowController, NSWindowDelegate, NSOutline
         return overrides
     }
 
-    private func selectSearchMatch(_ match: ToolSidebar.Match) {
+    func selectSearchMatch(_ match: ToolSidebar.Match) {
         goToLine(match.line)
         guard let pane = activePane,pane.document.lines.starts.indices.contains(match.line-1) else { return }
         let start = pane.document.lines.starts[match.line-1]
@@ -1415,7 +1441,11 @@ final class WorkspaceController: NSWindowController, NSWindowDelegate, NSOutline
     }
     @objc func quickOpen() {
         if let connection = remoteConnection { quickOpenRemote(connection); return }
-        guard let root else { openFile(); return }
+        guard let root else {
+            var items = tabOptions()
+            items.append(PickerOption(title:L.text("Open File…"),detail:"⌘O") { [weak self] in self?.openFile() })
+            presentQuickFiles(items); return
+        }
         let recent = recentQuickFiles.compactMap { location -> URL? in
             guard case .local(let path) = location,FileManager.default.fileExists(atPath:path),
                   ExplorerActions.relative(path,under:root.url.path) != nil else { return nil }
@@ -1458,11 +1488,19 @@ final class WorkspaceController: NSWindowController, NSWindowDelegate, NSOutline
             picker.dismiss(); self.picker = nil; return
         }
         guard let window else { return }
-        let panel = QuickPicker(title:L.text("Search files by name or file:line"),options:options,owner:window,compact:true)
+        let panel = QuickPicker(title:L.text("Files · > Commands · @ Symbols · # Text · : Line · ? Help"),options:options,owner:window,compact:true)
         panel.goToCurrentLine = { [weak self] in self?.goToLine($0) }
+        panel.modes = { [weak self] raw,done in self?.omni(raw,done:done) }
         picker = panel
+        if !pendingPrefix.isEmpty {
+            panel.input.stringValue = pendingPrefix; pendingPrefix = ""
+            panel.controlTextDidChange(Notification(name:NSControl.textDidChangeNotification))
+        }
     }
     @objc func commandPalette() {
+        picker = QuickPicker(title:L.text("Search commands"),options:commandOptions(),owner:window!)
+    }
+    func commandOptions() -> [PickerOption] {
         var options: [PickerOption] = []
         for (title,selector) in [("New File",#selector(newFile)),("Open Folder…",#selector(openFolder)),("Connect to SSH Host…",#selector(connectSSH)),("Go to Definition",#selector(definitionCommand)),("Find All References",#selector(findReferences)),("Rename Symbol…",#selector(renameSymbol)),("Language Tools…",#selector(showLanguageTools)),("Go Back",#selector(goBack)),("Go Forward",#selector(goForward)),("Source Control",#selector(gitWorkspace)),("Git Commit Graph",#selector(showGitCommitGraph)),("Run & Preview",#selector(runWorkspace)),("Find in File",#selector(find)),("Toggle Vim Mode",#selector(toggleVim)),("Split Editor",#selector(toggleSplit)),("Toggle Terminal",#selector(toggleTerminal)),("Agents",#selector(showAgents)),("Increase Font Size",#selector(increaseFont)),("Decrease Font Size",#selector(decreaseFont))] {
             options.append(PickerOption(title:title,detail:"Linvell command",invoke:{ [weak self] in self?.perform(selector) }))
@@ -1474,7 +1512,7 @@ final class WorkspaceController: NSWindowController, NSWindowDelegate, NSOutline
         options.append(PickerOption(title:L.text("Load Development Plugin…"),detail:"Linvell",invoke:{ [weak self] in self?.loadDevelopmentPlugin() }))
         options.append(PickerOption(title:L.text("Stop Plugins"),detail:"Linvell",invoke:{ [weak self] in self?.stopPlugins() }))
         options += pluginCommandOptions()
-        picker = QuickPicker(title:L.text("Search commands"),options:options,owner:window!)
+        return options + extraCommands()
     }
     private func showEx(_ prefix: String = ":") {
         let alert = ThemedAlert(); alert.messageText = L.text("Vim command"); alert.informativeText = L.text("Search with / or ?, substitute with :s or :%s, or use :w, :q, :wq and :set number.")

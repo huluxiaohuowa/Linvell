@@ -97,6 +97,7 @@ extension GitRepository {
               !patch.contains("\nold mode "),!patch.contains("\r"),
               try diff(change,staged:false).utf8.elementsEqual(patch.utf8) else { throw GitError.invalidPath }
         let reverse = try GitHunk.selection(in:patch,range:range,unstage:true)
+        try LocalHistory.shared.beforeDiscard(root:root,relative:change.path)
         _ = try run(["apply","--whitespace=nowarn","-"],input:Data(reverse.patch.utf8))
     }
 }

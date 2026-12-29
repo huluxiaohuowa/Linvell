@@ -32,6 +32,7 @@ extension WorkspaceController {
             guard !self.panes.contains(where:{ $0.document === document && $0.textView.hasMarkedText() }) else { return }
             if let remote = document.remote,self.isMutatingRemote(remote.path,host:remote.connection.host) { return }
             guard let snapshot = try? document.buffer.saveSnapshot() else { return }
+            document.rememberSavedVersion("Autosave")
             self.autoSaving.insert(id)
             let remote = document.remote,expected = remote?.digest
             self.saveQueue.async { [weak self] in

@@ -4,12 +4,16 @@ extension WorkspaceController {
     func tabMenu(for document: OpenDocument) -> NSMenu {
         let menu = NSMenu()
         for (title,action) in [
+            (pinnedTabs.contains(document.buffer.id) ? "Unpin Tab" : "Pin Tab",#selector(pinTab(_:))),
+            ("Wrap Tabs",#selector(toggleWrapping)),
+            ("Search Open Tabs",#selector(searchTabs)),
             ("Move Tab Left",#selector(moveTabLeft(_:))),
             ("Move Tab Right",#selector(moveTabRight(_:))),
             ("Close Other Tabs",#selector(closeOtherTabs(_:))),
             ("Close Tab",#selector(closeSelectedTab(_:)))
         ] {
             let item = NSMenuItem(title:L.text(title),action:action,keyEquivalent:"")
+            if action == #selector(toggleWrapping) { item.state = wrapping ? .on : .off }
             item.target = self
             item.representedObject = document.buffer.id
             menu.addItem(item)
@@ -44,7 +48,8 @@ extension WorkspaceController {
     func moveTab(_ id: UUID,toInsertion boundary: Int) -> Bool {
         guard let source = documents.firstIndex(where:{ $0.buffer.id == id }),
               (0...documents.count).contains(boundary) else { return false }
-        let destination = boundary > source ? boundary-1 : boundary
+        let proposed = boundary > source ? boundary-1 : boundary
+        let destination = pinnedTabs.contains(id) ? min(proposed,pinnedTabs.count-1) : max(proposed,pinnedTabs.count)
         guard source != destination else { return true }
         let document = documents.remove(at:source)
         documents.insert(document,at:destination)
@@ -60,7 +65,7 @@ extension WorkspaceController {
     }
     @objc private func closeOtherTabs(_ item: NSMenuItem) {
         guard let id = item.representedObject as? UUID else { return }
-        for document in documents.reversed() where document.buffer.id != id {
+        for document in documents.reversed() where document.buffer.id != id && !pinnedTabs.contains(document.buffer.id) {
             closeDocument(document)
             if documents.contains(where:{ $0 === document }) { break }
         }
@@ -69,5 +74,46 @@ extension WorkspaceController {
         guard let id = item.representedObject as? UUID,
               let document = documents.first(where:{ $0.buffer.id == id }) else { return }
         closeDocument(document)
+    }
+}
+
+extension WorkspaceController {
+    func sortPinned() {
+        documents = documents.filter { pinnedTabs.contains($0.buffer.id) } + documents.filter { !pinnedTabs.contains($0.buffer.id) }
+    }
+    @objc func pinTab(_ item:NSMenuItem) {
+        guard let id = item.representedObject as? UUID,let doc = documents.first(where:{ $0.buffer.id == id }) else { return }
+        if !pinnedTabs.insert(id).inserted { pinnedTabs.remove(id) }
+        if let row = tabRows[id] {
+            row.menu = tabMenu(for:doc); row.arrangedSubviews[1].menu = row.menu
+        }
+        sortPinned(); renderTabs(); persistWorkspaceTabs()
+    }
+    @objc func toggleWrapping() {
+        wrapping.toggle(); UserDefaults.standard.set(wrapping,forKey:"wrapEditorTabs")
+        for row in orderedRows { row.menu?.items.first(where:{ $0.action == #selector(toggleWrapping) })?.state = wrapping ? .on : .off }
+        renderTabs()
+    }
+    func layoutTabs() {
+        let rows = orderedRows
+        var lines = [[NSStackView]()]
+        let limit = max(140,tabScroll.contentSize.width-12)
+        var width:CGFloat = 0
+        for row in rows {
+            let size = row.fittingSize.width + 5
+            if wrapping && width > 0 && width+size > limit && lines.count < 3 { lines.append([]); width = 0 }
+            lines[lines.count-1].append(row); width += size
+        }
+        let multi = lines.count > 1
+        if !multi && tabs.orientation == .horizontal && tabs.arrangedSubviews.elementsEqual(rows,by:{ $0 === $1 }) { return }
+        tabs.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        tabs.orientation = multi ? .vertical : .horizontal
+        tabs.alignment = multi ? .leading : .centerY; tabs.spacing = multi ? 4 : 5
+        for line in lines {
+            let container = multi ? NSStackView() : tabs
+            if multi { container.orientation = .horizontal; container.alignment = .centerY; container.spacing = 5; tabs.addArrangedSubview(container) }
+            for row in line { row.removeFromSuperview(); container.addArrangedSubview(row) }
+        }
+        sizeStrip(lines.count)
     }
 }

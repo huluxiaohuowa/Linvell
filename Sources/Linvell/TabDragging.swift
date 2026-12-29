@@ -71,10 +71,18 @@ final class TabScrollView: ResponsiveScrollView {
 
     required init?(coder: NSCoder) { fatalError() }
 
+    override func setFrameSize(_ newSize:NSSize) {
+        let changed = abs(frame.width-newSize.width) > 1
+        super.setFrameSize(newSize)
+        if changed,owner?.wrapping == true { DispatchQueue.main.async { [weak self] in self?.owner?.layoutTabs() } }
+    }
     func insertionBoundary(at point: NSPoint) -> Int? {
         guard let owner,bounds.insetBy(dx:-8,dy:-8).contains(convert(point,from:nil)) else { return nil }
-        let x = owner.tabs.convert(point,from:nil).x
-        return owner.tabs.arrangedSubviews.firstIndex { x < $0.frame.midX } ?? owner.documents.count
+        let rows = owner.orderedRows
+        let frames = rows.map { $0.convert($0.bounds,to:nil) }
+        guard let closest = frames.min(by:{ abs($0.midY-point.y) < abs($1.midY-point.y) }) else { return 0 }
+        let indices = frames.indices.filter { abs(frames[$0].midY-closest.midY) < 3 }
+        return indices.first { point.x < frames[$0].midX } ?? ((indices.last ?? -1)+1)
     }
 
     func showInsertionMarker(at point: NSPoint) {
@@ -88,10 +96,11 @@ final class TabScrollView: ResponsiveScrollView {
             reflectScrolledClipView(viewport)
         }
         guard let boundary = insertionBoundary(at:point) else { return }
-        let rows = owner.tabs.arrangedSubviews
-        let edge = boundary < rows.count ? rows[boundary].frame.minX : rows.last?.frame.maxX ?? 0
-        let x = convert(NSPoint(x:edge,y:0),from:owner.tabs).x
-        marker.frame = NSRect(x:max(0,min(bounds.maxX-2,x-1)),y:5,width:2,height:max(0,bounds.height-10))
+        let rows = owner.orderedRows
+        guard let row = boundary < rows.count ? rows[boundary] : rows.last else { return }
+        let frame = row.convert(row.bounds,to:self)
+        let x = boundary < rows.count ? frame.minX : frame.maxX
+        marker.frame = NSRect(x:max(0,min(bounds.maxX-2,x-1)),y:frame.minY,width:2,height:frame.height)
         marker.layer?.backgroundColor = Theme.accent.cgColor
         marker.isHidden = false
     }

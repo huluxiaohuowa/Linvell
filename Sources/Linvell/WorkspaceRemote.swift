@@ -82,7 +82,7 @@ extension WorkspaceController {
         }
         browser.onRootLoaded = { [weak self,weak browser] path in
             guard let self,self.remoteBrowser === browser else { return }
-            self.remoteDirectory = path; self.syncManagedPlugins(); self.agentProjectDidChange()
+            self.remoteDirectory = path; self.reviewTrustIfNeeded(); self.syncManagedPlugins(); self.agentProjectDidChange()
             self.projectTitle.stringValue = URL(fileURLWithPath:path).lastPathComponent+" · SSH"
             WorkspaceSession.save(.ssh(host:connection.host,path:path))
         }

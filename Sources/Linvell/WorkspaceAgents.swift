@@ -15,6 +15,7 @@ extension WorkspaceController {
     /// Bind discovery and launch controls to the current project, while retaining
     /// other projects' PTYs until they are explicitly stopped or the window exits.
     @discardableResult func synchronizeAgentWorkspace(autoLoad: Bool = true) -> AgentWorkspace? {
+        guard trusted else { return nil }
         let directory = remoteConnection == nil ? (root?.url.path ?? current?.fileURL?.deletingLastPathComponent().path) : remoteDirectory
         guard let directory else { return nil }
         if let existing = agentWorkspace,existing.project == directory,existing.remote?.host == remoteConnection?.host { return existing }
@@ -34,6 +35,7 @@ extension WorkspaceController {
         else if sidebarKind == "agents" { showSidebar("agents") }
     }
     @objc func showAgents() {
+        guard trusted else { workspaceTrust(); return }
         guard let selected = synchronizeAgentWorkspace() else { openFolder(); return }
         configureAgent(selected); selected.reload()
         if agentFileMonitor == nil { agentFileMonitor = AgentFileMonitor(workspace:self) }

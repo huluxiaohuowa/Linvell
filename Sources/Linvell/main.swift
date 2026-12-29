@@ -19,6 +19,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
                 if UserDefaults.standard.bool(forKey:"followSystemTheme") { self?.preferencesApplied() }
             }
         }
+        WorkspaceTrust.enforced = true
         GitAutoFetchScheduler.shared.start()
         NSApp.servicesProvider = self
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching:.keyDown) { [weak self] event in
@@ -183,6 +184,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             return true
         }
         guard let action = item.representedObject as? String else { return true }
+        if action == "toggleWrapping" { item.state = (NSApp.keyWindow?.windowController as? WorkspaceController)?.wrapping == true ? .on : .off }
         if action == "showGitWorktrees" { return (NSApp.keyWindow?.windowController as? WorkspaceController)?.worktreeIntegrationEnabled == true }
         let scoped = Set(["commitGitChanges","stageGitChanges","unstageGitChanges","stageGitFile","unstageGitFile","pullGitChanges","pushGitChanges","createGitBranch","createGitTag","stashGitChanges","browseGitStashes","renameGitBranch","mergeGitBranch","amendGitCommit","checkoutGitCommit","revertGitCommit","copyGitCommit","compareGitCommits","createGitWorktree","finishGitWorktree","showGitShortcuts","showGitChanges","refreshGitRepository","openGitTerminal","showGitInFinder","expandGitDirectories","collapseGitDirectories"])
         if action == "saveAs",let controller = NSApp.keyWindow?.windowController as? WorkspaceController,
@@ -256,7 +258,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         clear.isEnabled = !locations.isEmpty; menu.addItem(clear)
     }
 
-    private func buildMenus() {
+    func buildMenus() {
         let bar = NSMenu(); NSApp.mainMenu = bar
         func menu(_ title: String) -> NSMenu { let item = NSMenuItem(); let m = NSMenu(title:L.text(title)); item.submenu = m; bar.addItem(item); return m }
         func item(_ m: NSMenu,_ title: String,_ action: Selector,_ key: String = "",_ mods: NSEvent.ModifierFlags = [.command],route: Bool = false) {
@@ -349,6 +351,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         item(project,"Add Review Comment…",#selector(WorkspaceController.addCurrentReview),route:true)
         item(project,"Review Comments…",#selector(WorkspaceController.showReviewComments),route:true)
         let view = menu("View")
+        item(view,"Workspace Trust…",#selector(WorkspaceController.workspaceTrust),route:true)
+        item(view,"Search Open Tabs",#selector(WorkspaceController.searchTabs),route:true)
+        item(view,"Wrap Tabs",#selector(WorkspaceController.toggleWrapping),route:true)
+        item(view,"Local History…",#selector(WorkspaceController.showHistory),route:true)
+        item(view,"Import from VS Code…",#selector(WorkspaceController.importCode),route:true)
         item(view,"Command Palette",#selector(WorkspaceController.commandPalette),"p",[.command,.shift],route:true)
         item(view,"Open Quickly…",#selector(WorkspaceController.quickOpen),"p",route:true)
         item(view,"Go to Line…",#selector(WorkspaceController.promptGoToLine),"l",route:true)
@@ -453,6 +460,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         item(win,"Zoom",#selector(NSWindow.performZoom(_:)))
         PluginMenus.install(in:bar)
         let help = menu("Help"); let web = NSMenuItem(title:L.text("Linvell Website"),action:#selector(website),keyEquivalent:""); web.target = self; help.addItem(web)
+        CodeImport.applyKeys(bar)
     }
 }
 

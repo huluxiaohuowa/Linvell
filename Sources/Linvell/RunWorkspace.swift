@@ -92,6 +92,10 @@ final class RunWorkspace: NSView, LocalProcessTerminalViewDelegate {
         if let value = presets.selectedItem?.representedObject as? String { command.stringValue = value }
     }
     @objc func run() {
+        let folder:WorkspaceSession = remote.map { .ssh(host:$0.host,path:directory) } ?? .local(path:directory)
+        if UserDefaults.standard.object(forKey:WorkspaceTrust.key(folder)) != nil && !WorkspaceTrust.allowed(folder) {
+            status.stringValue = L.text("Restricted Mode"); return
+        }
         guard !running,!command.stringValue.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else { return }
         terminal?.removeFromSuperview()
         let term = DisplayPacedTerminalView(frame:output.bounds); terminal = term; term.processDelegate = self

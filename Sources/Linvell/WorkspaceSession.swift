@@ -51,6 +51,7 @@ struct WorkspaceTabs: Codable {
     let workspace: WorkspaceSession
     let paths: [String]
     let active: String?
+    var pinned: [String]? = nil
     static let key = "lastWorkspaceTabs"
     private static let historyKey = "workspaceTabHistory"
     static let limit = 30
