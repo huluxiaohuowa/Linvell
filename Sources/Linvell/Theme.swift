@@ -4,6 +4,7 @@ import LinvellPluginKit
 
 enum Theme {
     enum Profile: String, CaseIterable {
+        case crystal = "Linvell Crystal"
         case dark = "Linvell Dark", nord = "Nord", light = "Linvell Light", solarized = "Solarized Light"
         case catppuccinLatte = "Catppuccin Latte", catppuccinMocha = "Catppuccin Mocha"
         case tokyoNightDay = "Tokyo Night Day", tokyoNight = "Tokyo Night"
@@ -34,12 +35,13 @@ enum Theme {
 
         var isDark: Bool {
             switch self {
-            case .paper,.sage,.light, .solarized, .catppuccinLatte, .tokyoNightDay, .rosePineDawn, .alucard, .seaGlass, .oneLight, .githubLight, .xcodeLight, .gruvboxLight: return false
+            case .crystal,.paper,.sage,.light, .solarized, .catppuccinLatte, .tokyoNightDay, .rosePineDawn, .alucard, .seaGlass, .oneLight, .githubLight, .xcodeLight, .gruvboxLight: return false
             default: return true
             }
         }
         var colors: [UInt32] {
             switch self {
+            case .crystal: return [0xF8FAFF,0xEFF3FC,0x151C36,0x536482,0x3345BD,0xAB128B,0x5436B6,0xD6E5FF]
             case .paper: return [0xFCF6E9,0xF3EAD6,0x3B332A,0x726658,0x216B61,0x864359,0x975014,0xEADDBF]
             case .midnight: return [0x0D1930,0x142440,0xE0ECFF,0x92A9CA,0x56D6CE,0xC49AF5,0xFFC677,0x294567]
             case .sage: return [0xEDF4E8,0xDFEBD8,0x203D33,0x506B59,0x136954,0x704788,0x964C12,0xCEDFC3]
@@ -82,9 +84,18 @@ enum Theme {
     }
     static var isDark: Bool { preview?.isDark ?? pluginTheme?.1.isDark ?? (imported != nil ? UserDefaults.standard.bool(forKey:"codeDark") : profile.isDark) }
     static var palette: [UInt32] { preview?.colors ?? pluginPalette ?? imported ?? profile.colors }
+    static var builtInProfile: Profile? { preview ?? (pluginTheme == nil && imported == nil ? profile : nil) }
+
+    static func initializeTheme(in defaults: UserDefaults, domain: String) {
+        guard defaults.object(forKey:"theme") == nil else { return }
+        // Previous versions always initialized iCloudSyncEnabled on launch, even when sync was off.
+        let existing = defaults.persistentDomain(forName:domain)?["iCloudSyncEnabled"] != nil
+        defaults.set((existing ? Profile.dark : .crystal).rawValue,forKey:"theme")
+    }
+
     static var profile: Profile {
         get {
-            let selected = Profile(rawValue:UserDefaults.standard.string(forKey:"theme") ?? "") ?? .dark
+            let selected = Profile(rawValue:UserDefaults.standard.string(forKey:"theme") ?? "") ?? .crystal
             guard UserDefaults.standard.bool(forKey:"followSystemTheme") else { return selected }
             let dark = NSApp?.effectiveAppearance.bestMatch(from:[.aqua,.darkAqua]) == .darkAqua
             return selected.matching(dark:dark)
@@ -121,6 +132,7 @@ enum Theme {
         // Strings, types, directives. Theme-specific tones are also used in Markdown.
         let tones: (UInt32,UInt32,UInt32)
         switch profile {
+        case .crystal: tones = (0xB42B31,0x006C91,0x5135B5)
         case .dark: tones = (0xA6CC91,0x83C6EA,0xED97AA)
         case .light: tones = (0x386D3C,0x255E91,0xA83D65)
         case .nord: tones = (0xA3BE8C,0x8FBCBB,0xEBCB8B)
@@ -154,7 +166,7 @@ enum Theme {
         }
     }
     static func syntaxColor(_ kind: SourceTokenKind) -> NSColor {
-        color(syntaxHex(kind,palette:palette,profile:preview ?? (pluginTheme == nil && imported == nil ? profile : nil)))
+        color(syntaxHex(kind,palette:palette,profile:builtInProfile))
     }
     static let defaultFontSize: CGFloat = 14
     static var terminalFont: NSFont {

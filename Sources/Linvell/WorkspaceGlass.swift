@@ -5,7 +5,7 @@ enum WorkspaceGlass {
     static let opacityChanged = Notification.Name("Linvell.workspaceGlassOpacityChanged")
 
     static var opacity: Int {
-        let stored = UserDefaults.standard.object(forKey:opacityKey) as? Int ?? 90
+        let stored = UserDefaults.standard.object(forKey:opacityKey) as? Int ?? (Theme.builtInProfile == .crystal ? 52 : 90)
         return min(100,max(0,stored))
     }
 
@@ -35,7 +35,11 @@ enum WorkspaceGlass {
         let clear = workspace && !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
         if #available(macOS 26.0, *), let glass = surface as? NSGlassEffectView {
             glass.style = clear ? .clear : .regular
-            glass.tintColor = clear ? NSColor.clear : Theme.canvas.withAlphaComponent(Theme.isDark ? 0.60 : 0.52)
+            if clear {
+                glass.tintColor = Theme.builtInProfile == .crystal ? Theme.panel.withAlphaComponent(0.16) : .clear
+            } else {
+                glass.tintColor = Theme.canvas.withAlphaComponent(Theme.isDark ? 0.60 : 0.52)
+            }
         } else {
             surface.layer?.backgroundColor = Theme.canvas.withAlphaComponent(clear ? 0.04 : 1).cgColor
         }

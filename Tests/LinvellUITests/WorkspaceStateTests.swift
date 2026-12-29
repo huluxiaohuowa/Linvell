@@ -4,6 +4,43 @@ import LinvellCore
 @testable import Linvell
 
 final class WorkspaceStateTests: XCTestCase {
+    func testCrystalDefaultAndLegacyThemeMigration() throws {
+        let suite = "LinvellThemeTests."+UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName:suite))
+        defer { defaults.removePersistentDomain(forName:suite) }
+        Theme.initializeTheme(in:defaults,domain:suite)
+        XCTAssertEqual(defaults.string(forKey:"theme"),"Linvell Crystal")
+        XCTAssertEqual(PreferencesSync.defaults["theme"],Theme.Profile.crystal.rawValue)
+        XCTAssertFalse(Theme.Profile.crystal.isDark)
+        XCTAssertEqual(Theme.Profile.crystal.matching(dark:false),.crystal)
+        XCTAssertTrue(Theme.Profile.crystal.matching(dark:true).isDark)
+        defaults.set(false,forKey:"iCloudSyncEnabled")
+        Theme.initializeTheme(in:defaults,domain:suite)
+        XCTAssertEqual(defaults.string(forKey:"theme"),"Linvell Crystal")
+        defaults.removeObject(forKey:"theme")
+        Theme.initializeTheme(in:defaults,domain:suite)
+        XCTAssertEqual(defaults.string(forKey:"theme"),"Linvell Dark")
+        defaults.set("Linvell Light",forKey:"theme")
+        defaults.set(42,forKey:WorkspaceGlass.opacityKey)
+        Theme.initializeTheme(in:defaults,domain:suite)
+        XCTAssertEqual(defaults.string(forKey:"theme"),"Linvell Light")
+        XCTAssertEqual(defaults.integer(forKey:WorkspaceGlass.opacityKey),42)
+    }
+
+    func testCrystalGlassRespectsManualOpacity() {
+        let defaults = UserDefaults.standard
+        let old = defaults.object(forKey:WorkspaceGlass.opacityKey), preview = Theme.preview
+        defer { Theme.preview = preview; defaults.set(old,forKey:WorkspaceGlass.opacityKey) }
+        defaults.removeObject(forKey:WorkspaceGlass.opacityKey)
+        Theme.preview = .crystal
+        XCTAssertEqual(WorkspaceGlass.opacity,52)
+        Theme.preview = .light
+        XCTAssertEqual(WorkspaceGlass.opacity,90)
+        defaults.set(77,forKey:WorkspaceGlass.opacityKey)
+        Theme.preview = .crystal
+        XCTAssertEqual(WorkspaceGlass.opacity,77)
+    }
+
     func testWorkspaceOpacitySliderUpdatesOpenWindowsAndPersists() throws {
         _ = NSApplication.shared
         let defaults = UserDefaults.standard
@@ -43,7 +80,7 @@ final class WorkspaceStateTests: XCTestCase {
         let saved = keys.map { defaults.object(forKey:$0) }
         defer { for (key,value) in zip(keys,saved) { defaults.set(value,forKey:key) } }
         defaults.set(false,forKey:"followSystemTheme")
-        for profile in [Theme.Profile.seaGlass,.dark] {
+        for profile in [Theme.Profile.crystal,.seaGlass,.dark] {
             defaults.set(profile.rawValue,forKey:"theme")
             workspace.applyTheme()
             let root = try XCTUnwrap(window.contentView)

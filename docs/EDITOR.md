@@ -20,11 +20,11 @@ Open split preview. Use fenced code marked `mermaid` for diagrams, `$x^2$` for i
 
 Use View to toggle a bookmark, go to the next mark, or reopen a bookmarked file. Marks remember paths and line numbers on this Mac and are grouped by SSH host. Click a sticky heading to return to its line. The minimap shows literal find matches, local Git changes against HEAD and language diagnostics when available. The editor shows inlay labels at line ends when the language server provides them.
 
-**Control-Shift-Command-F** toggles focus mode. In Settings, Appearance controls the editor background and theme. Editor controls sticky headings, bracket colors, inline hints and fonts. Images stay local. Reduce Transparency hides the background and Reduce Motion disables animated line jumps.
+**Control-Shift-Command-F** toggles focus mode. New installations start with Linvell Crystal unless a synced theme is available. In Settings, Appearance controls the editor background and theme. Editor controls sticky headings, bracket colors, inline hints and fonts. Images stay local. Reduce Transparency hides the background and Reduce Motion disables animated line jumps.
 
 在视图菜单中添加或移除书签、跳到下一处或打开书签列表。书签按本地或 SSH 主机分别保存在 Mac 上，记录路径和行号。点击吸附标题返回对应行。小地图标记字面查找结果、本地相对 HEAD 的 Git 变更和语言诊断。支持行内提示的语言服务会在行尾显示提示。
 
-按 **⌃⇧⌘F** 切换专注模式。「设置 → 外观」调整主题、背景图片、模糊和透明度。「设置 → 编辑器」调整标题吸附、括号着色、行内提示和字体。背景图仅在本机读取。系统开启降低透明度时隐藏背景图，开启减弱动态效果时关闭跳行动画。
+按 **⌃⇧⌘F** 切换专注模式。首次安装默认使用 Linvell Crystal，已有的云端主题会优先恢复。「设置 → 外观」调整主题、背景图片、模糊和透明度。「设置 → 编辑器」调整标题吸附、括号着色、行内提示和字体。背景图仅在本机读取。系统开启降低透明度时隐藏背景图，开启减弱动态效果时关闭跳行动画。
 
 ## Terminals, Python and run configurations / 终端、Python 和运行配置
 

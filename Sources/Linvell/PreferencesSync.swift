@@ -7,7 +7,7 @@ final class PreferencesSync {
     static let didApply = Notification.Name("Linvell.PreferencesApplied")
     struct Record: Codable { var value: String; var modified: TimeInterval }
     struct Snapshot: Codable { var version = 1; var settings: [String:Record] = [:] }
-    static let defaults: [String:String] = ["stickyHeaders":"true","bracketColors":"true","colorSwatches":"true","inlineHints":"true","terminalFontFamily":"SF Mono","terminalFontSize":"14","previewFontSize":"16","previewFontFamily":"System","theme":"Linvell Dark","editorFontSize":String(Int(Theme.defaultFontSize)),"editorFontFamily":"SF Mono","vimEnabled":"false","lineNumbers":"true","relativeLineNumbers":"false","wordWrap":"true","showMinimap":"true","indentGuides":"true","tabWidth":"4","useSpaces":"true","autoSave":"false","restoreProjectTabs":"true","pinExplorerFolders":"true","followSystemTheme":"false"]
+    static let defaults: [String:String] = ["stickyHeaders":"true","bracketColors":"true","colorSwatches":"true","inlineHints":"true","terminalFontFamily":"SF Mono","terminalFontSize":"14","previewFontSize":"16","previewFontFamily":"System","theme":Theme.Profile.crystal.rawValue,"editorFontSize":String(Int(Theme.defaultFontSize)),"editorFontFamily":"SF Mono","vimEnabled":"false","lineNumbers":"true","relativeLineNumbers":"false","wordWrap":"true","showMinimap":"true","indentGuides":"true","tabWidth":"4","useSpaces":"true","autoSave":"false","restoreProjectTabs":"true","pinExplorerFolders":"true","followSystemTheme":"false"]
     private var statusKey = "Local preferences"
     var status: String { L.text(statusKey) }
     private var records = Snapshot()

@@ -466,6 +466,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
 
 L.configureLaunchLanguage()
 LinvellGitHost.handleCredentialRequest()
+if let domain = Bundle.main.bundleIdentifier { Theme.initializeTheme(in:.standard,domain:domain) }
 let app = NSApplication.shared
 let delegate = AppDelegate()
 app.delegate = delegate

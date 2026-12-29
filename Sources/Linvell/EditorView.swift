@@ -243,6 +243,25 @@ final class EditorTextView: NSTextView {
     override func selectAll(_ sender: Any?) { clearExtraSelections(); super.selectAll(sender) }
     override func drawBackground(in rect: NSRect) {
         super.drawBackground(in:rect)
+        if Theme.builtInProfile == .crystal, selectedRange().length == 0,
+           let manager = layoutManager, let container = textContainer {
+            let caret = selectedRange().location, length = (string as NSString).length
+            let origin = textContainerOrigin
+            let visible = rect.offsetBy(dx:-origin.x,dy:-origin.y)
+            let glyphs = manager.glyphRange(forBoundingRect:visible,in:container)
+            let characters = manager.characterRange(forGlyphRange:glyphs,actualGlyphRange:nil)
+            var line = NSRect.zero
+            if caret == length, manager.extraLineFragmentTextContainer === container {
+                line = manager.extraLineFragmentRect
+            } else if length > 0, caret <= length, NSLocationInRange(min(caret,length-1),characters) {
+                let glyph = manager.glyphIndexForCharacter(at:min(caret,length-1))
+                line = manager.lineFragmentRect(forGlyphAt:glyph,effectiveRange:nil)
+            }
+            if !line.isEmpty {
+                Theme.selection.withAlphaComponent(0.48).setFill()
+                NSRect(x:bounds.minX,y:origin.y+line.minY,width:bounds.width,height:line.height).intersection(rect).fill()
+            }
+        }
         finder?.drawMatches(rect,in:self)
         guard PreferencesSync.value("indentGuides") == "true",let document,
               let manager = layoutManager,let container = textContainer else { return }
