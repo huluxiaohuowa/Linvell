@@ -6,9 +6,11 @@ A native macOS editor built in Swift and AppKit. The workspace follows the famil
 
 **Under active development.** Full Vim compatibility and the complete development-tool workflow remain in progress. See [development status](docs/STATUS.md).
 
-![Linvell welcome screen in the built-in light theme, showing the file explorer and project and file actions](docs/images/linvell-workspace.webp)
+![Linvell Crystal showing the Tide project, HTML source and live preview side by side](docs/images/linvell-crystal.webp)
 
-Actual welcome screen with the built-in Linvell Light theme.
+Linvell Crystal is the default theme for new installations. To switch, open **Settings → Appearance**.
+
+首次安装默认使用 Linvell Crystal。已有用户可在「设置 → 外观」中切换。
 
 ## Install with Homebrew / 通过 Homebrew 安装
 
